@@ -125,7 +125,7 @@ export default function Home() {
       </header>
 
       {activeTab === 'portal' ? (
-        <PlayerPortal />
+        <PlayerPortal onRoleChange={handleRoleChange} />
       ) : activeTab === 'schedule' ? (
         <main className="mx-auto max-w-7xl px-5 py-9 sm:px-8 sm:py-12">
           <ScheduleGenerator />

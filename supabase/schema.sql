@@ -370,27 +370,9 @@ create policy "Staff can delete training sessions"
   );
 
 drop policy if exists "Training drills are visible to everyone" on public.training_drills;
-create policy "Training drills are visible to everyone"
-  on public.training_drills for select
-  using (true);
-
 drop policy if exists "Admins can manage training drills" on public.training_drills;
 drop policy if exists "Staff can manage training drills" on public.training_drills;
-create policy "Staff can manage training drills"
-  on public.training_drills for all
-  to authenticated
-  using (
-    exists (
-      select 1 from public.profiles
-      where id = (select auth.uid()) and role in ('admin', 'coach')
-    )
-  )
-  with check (
-    exists (
-      select 1 from public.profiles
-      where id = (select auth.uid()) and role in ('admin', 'coach')
-    )
-  );
+revoke all on public.training_drills from anon, authenticated;
 
 drop policy if exists "Signed-in users can view team sheets" on public.team_sheets;
 create policy "Signed-in users can view team sheets"
@@ -432,10 +414,9 @@ create policy "Staff can manage team sheets"
 grant select on public.teams to anon, authenticated;
 grant select on public.profiles, public.player_teams, public.coach_feedback to authenticated;
 grant insert, update, delete on public.coach_feedback to authenticated;
-grant select on public.club_announcements, public.training_sessions, public.training_drills
-  to anon, authenticated;
+grant select on public.club_announcements, public.training_sessions to anon, authenticated;
 grant insert, update, delete on public.club_announcements, public.training_sessions,
-  public.training_drills, public.team_sheets to authenticated;
+  public.team_sheets to authenticated;
 grant select on public.team_sheets to authenticated;
 grant usage on schema public to anon, authenticated;
 

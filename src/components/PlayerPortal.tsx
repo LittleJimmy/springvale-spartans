@@ -45,6 +45,12 @@ interface ApiResponse {
   error?: string;
 }
 
+type AccountRole = 'admin' | 'coach' | 'player';
+
+interface PlayerPortalProps {
+  onRoleChange?: (role: AccountRole | null) => void;
+}
+
 async function fetchApiData<T extends ApiResponse>(path: string): Promise<T> {
   const response = await fetch(path);
   const data = (await response.json()) as T;
@@ -80,7 +86,7 @@ function formatSessionDate(value: string) {
       }).format(date);
 }
 
-export function PlayerPortal() {
+export function PlayerPortal({ onRoleChange }: PlayerPortalProps) {
   const [session, setSession] = useState<Session | null>(null);
   const [isSignUp, setIsSignUp] = useState(false);
   const [email, setEmail] = useState('');
@@ -107,12 +113,13 @@ export function PlayerPortal() {
     let active = true;
     const client = supabase;
     const { data: authListener } = client.auth.onAuthStateChange(
-      (_event, currentSession) => {
+      (event, currentSession) => {
         setSession(currentSession);
         if (!currentSession) {
           setProfile(null);
           setPlayerTeams([]);
           setFeedback([]);
+          if (event === 'SIGNED_OUT') onRoleChange?.(null);
         }
       }
     );
@@ -123,6 +130,7 @@ export function PlayerPortal() {
         if (!active) return;
         if (error) setAuthError(error.message);
         setSession(data.session);
+        if (!data.session) onRoleChange?.(null);
         setIsLoading(false);
       })
       .catch((error: unknown) => {
@@ -130,6 +138,7 @@ export function PlayerPortal() {
         setAuthError(
           error instanceof Error ? error.message : 'Unable to check your session.'
         );
+        onRoleChange?.(null);
         setIsLoading(false);
       });
 
@@ -137,7 +146,7 @@ export function PlayerPortal() {
       active = false;
       authListener.subscription.unsubscribe();
     };
-  }, []);
+  }, [onRoleChange]);
 
   useEffect(() => {
     if (!supabase || session) return;
@@ -184,15 +193,24 @@ export function PlayerPortal() {
       try {
         const { data: player, error: profileError } = await client
           .from('profiles')
-          .select('id, full_name, resource_spreadsheet_url')
+          .select('id, full_name, resource_spreadsheet_url, role')
           .eq('id', session.user.id)
           .single();
 
         if (profileError) {
+          if (!active) return;
+          onRoleChange?.(null);
           setDataError(profileError.message);
           setIsLoading(false);
           return;
         }
+
+        if (!active) return;
+        onRoleChange?.(
+          player.role === 'admin' || player.role === 'coach' || player.role === 'player'
+            ? player.role
+            : null
+        );
 
         const [membershipResult, feedbackResult] = await Promise.all([
           client
@@ -301,7 +319,7 @@ export function PlayerPortal() {
     return () => {
       active = false;
     };
-  }, [session]);
+  }, [onRoleChange, session]);
 
   const handleAuth = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();

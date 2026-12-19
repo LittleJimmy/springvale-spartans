@@ -7,10 +7,10 @@ roles: player, coach, and administrator. Players can belong to multiple teams,
 such as a mixed team and a men's or women's team. They can view club posts,
 training plans, fixtures and playlists for each assigned team, and (when signed
 in) those teams' sheets. Coaches and the administrator can publish club updates,
-manage training and drills, upload team sheets, and add player feedback from the
-Coaches tab. The administrator also has a separate Admin tab for account roles
-and team assignments. Each new training session requires either a spreadsheet
-upload or an HTTPS sheet link.
+manage training sessions and their spreadsheet drill plans, upload team sheets,
+and add player feedback from the Coaches tab. The administrator also has a
+separate Admin tab for account roles and team assignments. Each new training
+session requires either a spreadsheet upload or an HTTPS sheet link.
 
 1. Copy `.env.example` to `.env.local` and set
    `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` from your
