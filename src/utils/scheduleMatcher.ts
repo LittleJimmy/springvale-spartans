@@ -12,7 +12,8 @@ export interface FixtureRow {
   division: string;
   homeTeam: string;
   awayTeam: string;
-  dutyTeam: string;
+  dutyTeam?: string;
+  score?: string;
 }
 
 export interface PlayerSlot {
@@ -65,7 +66,7 @@ export function buildPlayerSchedules(
   for (const fixture of orderedFixtures) {
     const homeTeam = fixture.homeTeam.trim();
     const awayTeam = fixture.awayTeam.trim();
-    const dutyTeam = normalize(fixture.dutyTeam);
+    const dutyTeam = normalize(fixture.dutyTeam ?? '');
 
     for (const player of players.values()) {
       for (const team of player.teams) {

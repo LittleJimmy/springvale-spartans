@@ -15,6 +15,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import type { ReboundData, ReboundFixture } from '../utils/reboundTypes';
 
 interface PlayerProfile {
   id: string;
@@ -34,6 +35,28 @@ interface FeedbackItem {
   session_date: string;
   coach_name: string;
   notes: string;
+}
+
+interface TeamPlaylist {
+  title: string;
+  playlistId: string;
+}
+
+interface ApiResponse {
+  error?: string;
+}
+
+async function fetchApiData<T extends ApiResponse>(path: string): Promise<T> {
+  const response = await fetch(path);
+  const data = (await response.json()) as T;
+  if (!response.ok) {
+    throw new Error(data.error ?? `Request failed with status ${response.status}.`);
+  }
+  return data;
+}
+
+function normalizeTeamName(value: string) {
+  return value.toLocaleLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 }
 
 function getSecureUrl(value: string | null | undefined) {
@@ -69,6 +92,8 @@ export function PlayerPortal() {
   const [profile, setProfile] = useState<PlayerProfile | null>(null);
   const [team, setTeam] = useState<Team | null>(null);
   const [feedback, setFeedback] = useState<FeedbackItem[]>([]);
+  const [teamFixtures, setTeamFixtures] = useState<ReboundFixture[]>([]);
+  const [teamPlaylistId, setTeamPlaylistId] = useState<string | null>(null);
   const [authMessage, setAuthMessage] = useState('');
   const [authError, setAuthError] = useState('');
   const [dataError, setDataError] = useState('');
@@ -193,6 +218,46 @@ export function PlayerPortal() {
         const errors = [teamResult.error, feedbackResult.error]
           .filter((error) => error !== null)
           .map((error) => error.message);
+
+        const [fixturesResult, playlistsResult] = await Promise.allSettled([
+          fetchApiData<ReboundData & ApiResponse>('/api/fixtures'),
+          fetchApiData<{ playlists: TeamPlaylist[] } & ApiResponse>(
+            '/api/team-playlists'
+          ),
+        ]);
+        if (!active) return;
+
+        if (fixturesResult.status === 'fulfilled') {
+          const teamKey = normalizeTeamName(player.team_name);
+          setTeamFixtures(
+            fixturesResult.value.fixtures.filter(
+              (fixture) =>
+                normalizeTeamName(fixture.homeTeam) === teamKey ||
+                normalizeTeamName(fixture.awayTeam) === teamKey
+            )
+          );
+        } else {
+          errors.push(
+            `Could not load Rebound fixtures: ${fixturesResult.reason instanceof Error ? fixturesResult.reason.message : 'request failed.'}`
+          );
+          setTeamFixtures([]);
+        }
+
+        if (playlistsResult.status === 'fulfilled') {
+          const teamKey = normalizeTeamName(player.team_name);
+          const playlist = playlistsResult.value.playlists.find((item) =>
+            normalizeTeamName(item.title).includes(teamKey)
+          );
+          setTeamPlaylistId(
+            playlist?.playlistId ?? teamResult.data?.youtube_playlist_id ?? null
+          );
+        } else {
+          errors.push(
+            `Could not load team playlists: ${playlistsResult.reason instanceof Error ? playlistsResult.reason.message : 'request failed.'}`
+          );
+          setTeamPlaylistId(teamResult.data?.youtube_playlist_id ?? null);
+        }
+
         setDataError(errors.join(' '));
       } catch (error: unknown) {
         if (!active) return;
@@ -264,7 +329,8 @@ export function PlayerPortal() {
   };
 
   const resourceUrl = getSecureUrl(profile?.resource_spreadsheet_url);
-  const playlistId = team?.youtube_playlist_id?.trim();
+  const playlistId =
+    teamPlaylistId?.trim() || team?.youtube_playlist_id?.trim() || null;
 
   return (
     <main className="min-h-screen bg-[#f7f7f4] text-slate-950">
@@ -529,6 +595,51 @@ export function PlayerPortal() {
                       </p>
                     )}
                   </div>
+                  <div className="mt-5">
+                    <h3 className="font-bold text-slate-900">
+                      Rebound round fixtures
+                    </h3>
+                    {teamFixtures.length ? (
+                      <div className="mt-3 space-y-2">
+                        {teamFixtures.map((fixture, index) => {
+                          const isHome =
+                            normalizeTeamName(fixture.homeTeam) ===
+                            normalizeTeamName(profile.team_name);
+                          return (
+                            <article
+                              key={`${fixture.round}-${fixture.time}-${index}`}
+                              className="rounded-lg border border-slate-200 px-3 py-2.5"
+                            >
+                              <p className="text-xs font-semibold text-slate-500">
+                                {fixture.round} · {fixture.division}
+                              </p>
+                              <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-sm">
+                                <span className="font-semibold text-slate-800">
+                                  {fixture.time} · {fixture.court} · vs{' '}
+                                  {isHome ? fixture.awayTeam : fixture.homeTeam}
+                                </span>
+                                <span className="font-bold text-slate-700">
+                                  {fixture.score || 'Scheduled'}
+                                </span>
+                              </div>
+                            </article>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <p className="mt-2 text-sm text-slate-500">
+                        No Rebound fixtures are currently listed for your team.
+                      </p>
+                    )}
+                    <a
+                      href="https://reboundvictoria.com.au/fixtures"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="mt-3 inline-block text-xs font-bold text-slate-600 underline decoration-amber-500 decoration-2 underline-offset-4"
+                    >
+                      View all Rebound fixtures
+                    </a>
+                  </div>
                 </section>
 
                 <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-7">
@@ -554,8 +665,8 @@ export function PlayerPortal() {
                     />
                   ) : (
                     <p className="mt-5 rounded-xl bg-slate-50 px-4 py-5 text-sm text-slate-500">
-                      Your team&apos;s recordings will appear here when the coach
-                      links a playlist.
+                      No public playlist matching your team is available on the
+                      Spartans channel yet.
                     </p>
                   )}
                   {team && (

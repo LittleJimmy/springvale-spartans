@@ -1,22 +1,42 @@
 This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
 
-## Player portal setup
+## Club portal setup
 
-The player portal uses Supabase Auth and Supabase tables for team playlists,
-player spreadsheet links, and coach feedback.
+The club portal uses Supabase Auth and row-level security for three account
+roles: player, coach, and administrator. Players can view club posts, training
+plans, their team's fixtures and playlist, and (when signed in) their team's
+team sheets. Coaches and the administrator can publish club updates, manage
+training and drills, upload team sheets, and add player feedback. Only the
+administrator can promote players to coaches or change coaches back to players.
 
 1. Copy `.env.example` to `.env.local` and set
    `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` from your
    Supabase project. These are public client credentials; never put a
    service-role key in a `NEXT_PUBLIC_` variable.
 2. Run [`supabase/schema.sql`](./supabase/schema.sql) in the Supabase SQL Editor.
-   This creates the tables, player-profile signup trigger, team list, and
-   row-level security policies.
-3. In Supabase, set each team's `youtube_playlist_id` and each player's
-   `resource_spreadsheet_url` in the `teams` and `profiles` tables. Add coach
-   feedback to `coach_feedback` using an authorized admin workflow. Share each
-   spreadsheet only with its intended players.
-4. Restart the Next.js dev server after changing environment variables.
+   This creates the tables, private team-sheet storage bucket, player-profile
+   signup trigger, role-management function, and row-level security policies.
+3. Create the first admin as a normal account, then promote that account from
+   the Supabase SQL Editor. Replace the email with the account's email:
+
+   ```sql
+   update public.profiles
+   set role = 'admin'
+   where id = (
+     select id from auth.users where email = 'admin@example.com'
+   );
+   ```
+
+   The database enforces a single administrator. All public sign-ups receive
+   the `player` role; the administrator can promote/demote player and coach
+   accounts from the Club Hub. Do not grant users access to update their own
+   profile role.
+4. Set each player's `resource_spreadsheet_url` in `profiles` as needed. The
+   Rebound season calendar and fixture results are fetched from
+   `reboundvictoria.com.au`; team playlists are matched by team name from the
+   public `@SpartansRIBV` playlists page. These server routes cache source data
+   briefly and do not require API keys.
+5. Restart the Next.js dev server after changing environment variables.
 
 ## Getting Started
 

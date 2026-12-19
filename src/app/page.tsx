@@ -1,14 +1,11 @@
 'use client';
 
 import { useState } from 'react';
-import { ArrowRight, CalendarDays, Volleyball } from 'lucide-react';
+import { ArrowRight, Volleyball } from 'lucide-react';
+import { ClubBoard } from '../components/ClubBoard';
 import { PlayerPortal } from '../components/PlayerPortal';
 import { ScheduleGenerator } from '../components/ScheduleGenerator';
-import {
-  ANNOUNCEMENTS,
-  TRAINING_SESSIONS,
-  YOUTUBE_VIDEOS,
-} from '../data/clubData';
+import { YOUTUBE_VIDEOS } from '../data/clubData';
 
 type PageTab = 'hub' | 'schedule' | 'portal';
 
@@ -117,62 +114,8 @@ export default function Home() {
             </div>
           </section>
 
-          <div className="mt-7 grid gap-6 lg:grid-cols-[1.05fr_0.95fr]">
-            <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-7">
-              <h2 className="text-xl font-extrabold tracking-tight">
-                Club announcements
-              </h2>
-              <div className="mt-4 space-y-3">
-                {ANNOUNCEMENTS.map((announcement) => (
-                  <article
-                    key={announcement.id}
-                    className="rounded-xl border-l-4 border-amber-400 bg-amber-50/70 p-4"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h3 className="font-bold">{announcement.title}</h3>
-                      <time
-                        dateTime={announcement.date}
-                        className="text-xs font-medium text-slate-500"
-                      >
-                        {announcement.date}
-                      </time>
-                    </div>
-                    <p className="mt-1 text-sm leading-6 text-slate-700">
-                      {announcement.body}
-                    </p>
-                  </article>
-                ))}
-              </div>
-            </section>
-
-            <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-7">
-              <div className="flex items-center gap-3">
-                <span className="flex size-10 items-center justify-center rounded-xl bg-amber-100 text-amber-800">
-                  <CalendarDays size={20} />
-                </span>
-                <h2 className="text-xl font-extrabold tracking-tight">
-                  Weekly training
-                </h2>
-              </div>
-              <div className="mt-4 divide-y divide-slate-100">
-                {TRAINING_SESSIONS.map((session) => (
-                  <div
-                    key={`${session.day}-${session.group}`}
-                    className="py-4 first:pt-1"
-                  >
-                    <p className="font-bold">
-                      {session.day}
-                      <span className="ml-2 font-medium text-slate-600">
-                        {session.time}
-                      </span>
-                    </p>
-                    <p className="mt-1 text-sm text-slate-500">
-                      {session.group} · {session.venue}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            </section>
+          <div className="mt-7">
+            <ClubBoard />
           </div>
 
           <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-7">
