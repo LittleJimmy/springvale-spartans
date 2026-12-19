@@ -19,5 +19,5 @@ export const ANNOUNCEMENTS = [
 ];
 
 export const YOUTUBE_VIDEOS = [
-  { id: "v1", title: "Spartans Highlights", youtubeId: "dQw4w9WgXcQ" },
+  { id: "v1", title: "Spartans Highlights", youtubeId: "T5Yu0N3i340" },
 ];

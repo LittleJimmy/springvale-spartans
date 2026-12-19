@@ -51,7 +51,7 @@ export default function HomePage() {
               <div className="aspect-video">
                 <iframe
                   className="h-full w-full"
-                  src={`https://youtube.com{v.youtubeId}`}
+                  src={`https://youtube.com/embed/${v.youtubeId}`}
                   title={v.title}
                   allowFullScreen
                 />
