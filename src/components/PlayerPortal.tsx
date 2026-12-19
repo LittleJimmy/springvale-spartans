@@ -1,35 +1,65 @@
 import React, { useEffect, useState } from 'react';
+import { Session } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
+import { PlayerSlot } from '../utils/scheduleMatcher';
 
-const SPARTANS_TEAMS = [
-  'Spartans Olympus', 'Spartans Zeus', 'Spartans Ares', 'Spartans Hades',
-  'Spartans Medusa', 'Spartans Demeter', 'Spartans Athena', 'Spartans Cerberus',
-  'Spartans Hydra', 'Spartans Minotaur', 'Spartans Chimera', 'Spartans Satyr', 'Spartans Centaur'
+interface PlayerPortalProps {
+  allSchedules: Record<string, PlayerSlot[]>;
+}
+
+interface PlayerProfile {
+  id: string;
+  full_name: string;
+  team_name: string;
+  role: 'player' | 'coach';
+}
+
+interface FeedbackItem {
+  id: string;
+  session_date: string;
+  coach_name: string;
+  notes: string;
+}
+
+const SPARTAN_TEAMS = [
+  { name: 'Spartans Olympus', div: "Men's D1" },
+  { name: 'Spartans Zeus', div: "Men's D1" },
+  { name: 'Spartans Ares', div: "Men's D2" },
+  { name: 'Spartans Hades', div: "Men's D3" },
+  { name: 'Spartans Medusa', div: "Women's D1" },
+  { name: 'Spartans Demeter', div: "Women's D2" },
+  { name: 'Spartans Athena', div: "Women's D2" },
+  { name: 'Spartans Cerberus', div: 'Mixed D1' },
+  { name: 'Spartans Hydra', div: 'Mixed D1' },
+  { name: 'Spartans Minotaur', div: 'Mixed D2' },
+  { name: 'Spartans Chimera', div: 'Mixed D2' },
+  { name: 'Spartans Satyr', div: 'Mixed D3' },
+  { name: 'Spartans Centaur', div: 'Mixed D3' },
 ];
 
-export const PlayerPortal: React.FC = () => {
-  const [session, setSession] = useState<any>(null);
+export const PlayerPortal: React.FC<PlayerPortalProps> = ({ allSchedules }) => {
+  const [session, setSession] = useState<Session | null>(null);
   const [isSignUp, setIsSignUp] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
-  const [teamName, setTeamName] = useState(SPARTANS_TEAMS[0]);
-  const [error, setError] = useState('');
+  const [teamName, setTeamName] = useState('Spartans Olympus');
+  const [authMsg, setAuthMsg] = useState('');
 
-  const [profile, setProfile] = useState<any>(null);
-  const [schedules, setSchedules] = useState<any[]>([]);
-  const [playlistId, setPlaylistId] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<any[]>([]);
+  const [profile, setProfile] = useState<PlayerProfile | null>(null);
+  const [playlistId, setPlaylistId] = useState<string>('');
+  const [feedback, setFeedback] = useState<FeedbackItem[]>([]);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setSession(data.session));
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, s) => setSession(s));
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, sess) => {
+      setSession(sess);
+    });
     return () => listener.subscription.unsubscribe();
   }, []);
 
   useEffect(() => {
     if (!session?.user) return;
-
     const loadPlayerData = async () => {
       const { data: prof } = await supabase
         .from('profiles')
@@ -37,171 +67,224 @@ export const PlayerPortal: React.FC = () => {
         .eq('id', session.user.id)
         .single();
 
-      if (!prof) return;
-      setProfile(prof);
+      if (prof) {
+        setProfile(prof);
+        const { data: teamData } = await supabase
+          .from('teams')
+          .select('youtube_playlist_id')
+          .eq('team_name', prof.team_name)
+          .single();
+        if (teamData?.youtube_playlist_id) {
+          setPlaylistId(teamData.youtube_playlist_id);
+        }
+      }
 
-      const [{ data: sched }, { data: plist }, { data: fb }] = await Promise.all([
-        supabase.from('player_schedules').select('*').ilike('player_name', prof.full_name),
-        supabase.from('team_playlists').select('playlist_id').eq('team_name', prof.team_name).single(),
-        supabase.from('coach_feedback').select('*').eq('player_id', prof.id).order('created_at', { ascending: false }),
-      ]);
-
-      setSchedules(sched || []);
-      setPlaylistId(plist?.playlist_id || null);
-      setFeedback(fb || []);
+      const { data: fb } = await supabase
+        .from('coach_feedback')
+        .select('*')
+        .eq('player_id', session.user.id)
+        .order('session_date', { ascending: false });
+      if (fb) setFeedback(fb);
     };
-
     loadPlayerData();
   }, [session]);
 
   const handleAuth = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError('');
-
+    setAuthMsg('');
     if (isSignUp) {
-      const { data, error: signUpErr } = await supabase.auth.signUp({ email, password });
-      if (signUpErr) return setError(signUpErr.message);
+      const { data, error } = await supabase.auth.signUp({ email, password });
+      if (error) return setAuthMsg(error.message);
       if (data.user) {
         await supabase.from('profiles').insert({
           id: data.user.id,
           full_name: fullName.trim(),
           team_name: teamName,
+          role: 'player',
         });
       }
+      setAuthMsg('Account created! Check your email to confirm or sign in.');
     } else {
-      const { error: signInErr } = await supabase.auth.signInWithPassword({ email, password });
-      if (signInErr) setError(signInErr.message);
+      const { error } = await supabase.auth.signInWithPassword({
+        email,
+        password,
+      });
+      if (error) setAuthMsg(error.message);
     }
   };
 
   if (!session) {
     return (
-      <form onSubmit={handleAuth} className="mx-auto max-w-md space-y-4 rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+      <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
         <h2 className="text-xl font-bold text-slate-900">
           {isSignUp ? 'Spartans Player Sign Up' : 'Spartans Player Login'}
         </h2>
-        {error && <p className="rounded bg-red-50 p-2 text-xs text-red-600">{error}</p>}
+        <p className="mt-1 text-xs text-slate-500">
+          Sign in to view your court schedule, team playlist, and coach feedback.
+        </p>
 
-        {isSignUp && (
-          <>
-            <input
-              type="text"
-              placeholder="Full Name (must match roster sheet)"
-              required
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            />
-            <select
-              value={teamName}
-              onChange={(e) => setTeamName(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            >
-              {SPARTANS_TEAMS.map((t) => <option key={t} value={t}>{t}</option>)}
-            </select>
-          </>
-        )}
+        <form onSubmit={handleAuth} className="mt-4 space-y-3">
+          {isSignUp && (
+            <>
+              <input
+                type="text"
+                placeholder="Full Name (must match roster sheet)"
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                required
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+              <select
+                value={teamName}
+                onChange={(e) => setTeamName(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              >
+                {SPARTAN_TEAMS.map((t) => (
+                  <option key={t.name} value={t.name}>
+                    {t.name} ({t.div})
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
+          <input
+            type="email"
+            placeholder="Email address"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            required
+            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+          />
+          <input
+            type="password"
+            placeholder="Password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            required
+            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+          />
+          {authMsg && <p className="text-xs text-amber-700">{authMsg}</p>}
+          <button
+            type="submit"
+            className="w-full rounded-lg bg-slate-900 py-2 text-sm font-semibold text-white hover:bg-slate-800"
+          >
+            {isSignUp ? 'Create Player Account' : 'Log In'}
+          </button>
+        </form>
 
-        <input
-          type="email"
-          placeholder="Email"
-          required
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-        />
-        <input
-          type="password"
-          placeholder="Password"
-          required
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-        />
-
-        <button type="submit" className="w-full rounded-lg bg-amber-500 py-2 text-sm font-semibold text-slate-950 hover:bg-amber-400">
-          {isSignUp ? 'Create Account' : 'Log In'}
+        <button
+          onClick={() => setIsSignUp(!isSignUp)}
+          className="mt-3 text-xs font-medium text-slate-600 underline"
+        >
+          {isSignUp
+            ? 'Already have an account? Log in'
+            : 'New player? Sign up here'}
         </button>
-
-        <button type="button" onClick={() => setIsSignUp(!isSignUp)} className="w-full text-center text-xs text-slate-600 underline">
-          {isSignUp ? 'Already have an account? Log in' : 'New player? Sign up here'}
-        </button>
-      </form>
+      </div>
     );
   }
 
+  const mySlots = profile ? allSchedules[profile.full_name] || [] : [];
+
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between rounded-xl bg-slate-900 p-5 text-white">
+    <div className="space-y-6 rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+      <div className="flex items-center justify-between border-b border-slate-100 pb-4">
         <div>
-          <h2 className="text-lg font-bold">{profile?.full_name}</h2>
-          <p className="text-xs text-amber-400">{profile?.team_name}</p>
+          <h2 className="text-xl font-bold text-slate-900">
+            Welcome, {profile?.full_name || session.user.email}
+          </h2>
+          <p className="text-sm text-slate-600">Team: {profile?.team_name}</p>
         </div>
         <button
           onClick={() => supabase.auth.signOut()}
-          className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs hover:bg-slate-800"
+          className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
         >
           Sign Out
         </button>
       </div>
 
-      {/* 1. Match Day Game & Duty Schedule */}
-      <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
-        <h3 className="mb-3 font-bold text-slate-900">Your Match Day Schedule</h3>
-        {schedules.length === 0 ? (
-          <p className="text-sm text-slate-500">No upcoming court times assigned yet.</p>
+      {/* 1. Personal Round-Day Court Schedule */}
+      <div>
+        <h3 className="text-base font-bold text-slate-900">
+          My Round-Day Game & Duty Times
+        </h3>
+        {mySlots.length === 0 ? (
+          <p className="mt-1 text-sm text-slate-500">
+            No matches loaded yet for {profile?.full_name}. Check back once the
+            round CSV is uploaded.
+          </p>
         ) : (
-          <ul className="space-y-2 text-sm">
-            {schedules.map((s) => (
-              <li key={s.id} className="flex items-center justify-between rounded-lg bg-slate-50 p-3">
-                <div>
-                  <span className="font-semibold">{s.round_label} • {s.match_time} • {s.court}</span>
-                  <div className="text-xs text-slate-600">{s.division} — vs {s.opponent}</div>
-                </div>
-                <span className={`rounded px-2 py-0.5 text-xs font-bold ${s.slot_type === 'PLAY' ? 'bg-emerald-100 text-emerald-800' : 'bg-sky-100 text-sky-800'}`}>
-                  {s.slot_type}
+          <ul className="mt-2 space-y-2 text-sm">
+            {mySlots.map((slot, i) => (
+              <li
+                key={i}
+                className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2"
+              >
+                <span>
+                  <strong>{slot.time}</strong> • {slot.court} — {slot.team} vs{' '}
+                  {slot.opponent}
+                </span>
+                <span
+                  className={`rounded px-2 py-0.5 text-xs font-bold ${
+                    slot.type === 'PLAY'
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : 'bg-sky-100 text-sky-800'
+                  }`}
+                >
+                  {slot.type}
                 </span>
               </li>
             ))}
           </ul>
         )}
-      </section>
+      </div>
 
-      {/* 2. Team YouTube Playlist */}
-      <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
-        <h3 className="mb-3 font-bold text-slate-900">{profile?.team_name} — Match Recordings</h3>
+      {/* 2. Team YouTube Match Playlist */}
+      <div>
+        <h3 className="text-base font-bold text-slate-900">
+          {profile?.team_name} Match Recordings
+        </h3>
         {playlistId ? (
           <iframe
             src={`https://youtube.com{playlistId}`}
             title={`${profile?.team_name} Playlist`}
-            className="aspect-video w-full rounded-lg"
+            className="mt-2 aspect-video w-full rounded-lg"
             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
             allowFullScreen
           />
         ) : (
-          <p className="text-sm text-slate-500">No YouTube playlist linked for this team yet.</p>
+          <p className="mt-1 text-sm text-slate-500">
+            No YouTube playlist linked for {profile?.team_name} yet.
+          </p>
         )}
-      </section>
+      </div>
 
-      {/* 3. Coach Feedback */}
-      <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
-        <h3 className="mb-3 font-bold text-slate-900">Coach Feedback</h3>
+      {/* 3. Coach Feedback Notes */}
+      <div>
+        <h3 className="text-base font-bold text-slate-900">
+          Coach Feedback & Critiques
+        </h3>
         {feedback.length === 0 ? (
-          <p className="text-sm text-slate-500">No coach notes posted yet.</p>
+          <p className="mt-1 text-sm text-slate-500">
+            No coach notes posted yet.
+          </p>
         ) : (
-          <div className="space-y-3">
+          <div className="mt-2 space-y-3">
             {feedback.map((item) => (
-              <div key={item.id} className="rounded-lg border border-slate-100 bg-slate-50 p-3 text-sm">
-                <div className="flex items-center justify-between text-xs text-slate-500">
-                  <span className="font-semibold text-amber-700">{item.focus_area}</span>
-                  <span>Coach {item.coach_name} • {new Date(item.created_at).toLocaleDateString()}</span>
+              <div
+                key={item.id}
+                className="rounded-lg border border-slate-200 bg-amber-50/40 p-3 text-sm"
+              >
+                <div className="flex justify-between text-xs font-semibold text-slate-600">
+                  <span>Coach {item.coach_name}</span>
+                  <span>{item.session_date}</span>
                 </div>
                 <p className="mt-1 text-slate-800">{item.notes}</p>
               </div>
             ))}
           </div>
         )}
-      </section>
+      </div>
     </div>
   );
 };
