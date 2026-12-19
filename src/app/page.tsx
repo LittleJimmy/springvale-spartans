@@ -3,13 +3,14 @@
 import { useState } from 'react';
 import { ArrowRight, CalendarDays, Volleyball } from 'lucide-react';
 import { PlayerPortal } from '../components/PlayerPortal';
+import { ScheduleGenerator } from '../components/ScheduleGenerator';
 import {
   ANNOUNCEMENTS,
   TRAINING_SESSIONS,
   YOUTUBE_VIDEOS,
 } from '../data/clubData';
 
-type PageTab = 'hub' | 'portal';
+type PageTab = 'hub' | 'schedule' | 'portal';
 
 export default function Home() {
   const [activeTab, setActiveTab] = useState<PageTab>('hub');
@@ -32,11 +33,16 @@ export default function Home() {
                 SPRINGVALE
               </span>
               <span className="block text-[10px] font-bold tracking-[0.26em] text-slate-500">
-                SPARTANS · {activeTab === 'hub' ? 'CLUB HUB' : 'PLAYER HUB'}
+                SPARTANS ·{' '}
+                {activeTab === 'hub'
+                  ? 'CLUB HUB'
+                  : activeTab === 'schedule'
+                    ? 'ROUND SCHEDULE'
+                    : 'PLAYER HUB'}
               </span>
             </span>
           </button>
-          <nav aria-label="Main navigation" className="flex gap-2">
+          <nav aria-label="Main navigation" className="flex flex-wrap gap-2">
             <button
               type="button"
               onClick={() => setActiveTab('hub')}
@@ -48,6 +54,18 @@ export default function Home() {
               }`}
             >
               Club Hub
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('schedule')}
+              aria-current={activeTab === 'schedule' ? 'page' : undefined}
+              className={`rounded-full px-3 py-2 text-sm font-bold transition ${
+                activeTab === 'schedule'
+                  ? 'bg-slate-950 text-white'
+                  : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              Round Schedule
             </button>
             <button
               type="button"
@@ -67,6 +85,10 @@ export default function Home() {
 
       {activeTab === 'portal' ? (
         <PlayerPortal />
+      ) : activeTab === 'schedule' ? (
+        <main className="mx-auto max-w-7xl px-5 py-9 sm:px-8 sm:py-12">
+          <ScheduleGenerator />
+        </main>
       ) : (
         <main className="mx-auto max-w-7xl px-5 py-9 sm:px-8 sm:py-12">
           <section className="relative overflow-hidden rounded-3xl bg-slate-950 px-6 py-10 text-white sm:px-10 sm:py-14">
