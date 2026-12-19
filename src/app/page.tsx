@@ -92,7 +92,7 @@ export default function Home() {
       ) : (
         <main className="mx-auto max-w-7xl px-5 py-9 sm:px-8 sm:py-12">
           <section className="relative overflow-hidden rounded-3xl bg-slate-950 px-6 py-10 text-white sm:px-10 sm:py-14">
-            <div className="absolute -right-10 -top-20 size-72 rounded-full border-[40px] border-white/5" />
+            <div className="absolute -right-10 -top-20 size-72 rounded-full border-40p border-white/5" />
             <div className="relative max-w-2xl">
               <p className="text-xs font-bold uppercase tracking-[0.2em] text-amber-400">
                 Springvale Spartans
