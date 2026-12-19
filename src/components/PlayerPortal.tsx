@@ -1,19 +1,32 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import { Session } from '@supabase/supabase-js';
+import { useEffect, useState } from 'react';
+import type { FormEvent, ReactNode } from 'react';
+import type { Session } from '@supabase/supabase-js';
+import {
+  ArrowUpRight,
+  CalendarDays,
+  CheckCircle2,
+  CircleUserRound,
+  ClipboardList,
+  LockKeyhole,
+  LogOut,
+  Play,
+  ShieldCheck,
+} from 'lucide-react';
 import { supabase } from '../lib/supabase';
-import { PlayerSlot } from '../utils/scheduleMatcher';
-
-interface PlayerPortalProps {
-  allSchedules: Record<string, PlayerSlot[]>;
-}
 
 interface PlayerProfile {
   id: string;
   full_name: string;
   team_name: string;
-  role: 'player' | 'coach';
+  resource_spreadsheet_url: string | null;
+}
+
+interface Team {
+  team_name: string;
+  division: string;
+  youtube_playlist_id: string | null;
 }
 
 interface FeedbackItem {
@@ -23,270 +36,606 @@ interface FeedbackItem {
   notes: string;
 }
 
-const SPARTAN_TEAMS = [
-  { name: 'Spartans Olympus', div: "Men's D1" },
-  { name: 'Spartans Zeus', div: "Men's D1" },
-  { name: 'Spartans Ares', div: "Men's D2" },
-  { name: 'Spartans Hades', div: "Men's D3" },
-  { name: 'Spartans Medusa', div: "Women's D1" },
-  { name: 'Spartans Demeter', div: "Women's D2" },
-  { name: 'Spartans Athena', div: "Women's D2" },
-  { name: 'Spartans Cerberus', div: 'Mixed D1' },
-  { name: 'Spartans Hydra', div: 'Mixed D1' },
-  { name: 'Spartans Minotaur', div: 'Mixed D2' },
-  { name: 'Spartans Chimera', div: 'Mixed D2' },
-  { name: 'Spartans Satyr', div: 'Mixed D3' },
-  { name: 'Spartans Centaur', div: 'Mixed D3' },
-];
+function getSecureUrl(value: string | null | undefined) {
+  if (!value) return null;
 
-export const PlayerPortal: React.FC<PlayerPortalProps> = ({ allSchedules }) => {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+function formatSessionDate(value: string) {
+  const date = new Date(`${value}T12:00:00`);
+  return Number.isNaN(date.getTime())
+    ? value
+    : new Intl.DateTimeFormat('en-AU', {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+      }).format(date);
+}
+
+export function PlayerPortal() {
   const [session, setSession] = useState<Session | null>(null);
   const [isSignUp, setIsSignUp] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
-  const [teamName, setTeamName] = useState('Spartans Olympus');
-  const [authMsg, setAuthMsg] = useState('');
-
+  const [teamName, setTeamName] = useState('');
+  const [teams, setTeams] = useState<Team[]>([]);
   const [profile, setProfile] = useState<PlayerProfile | null>(null);
-  const [playlistId, setPlaylistId] = useState<string>('');
+  const [team, setTeam] = useState<Team | null>(null);
   const [feedback, setFeedback] = useState<FeedbackItem[]>([]);
+  const [authMessage, setAuthMessage] = useState('');
+  const [authError, setAuthError] = useState('');
+  const [dataError, setDataError] = useState('');
+  const [isLoading, setIsLoading] = useState(Boolean(supabase));
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => setSession(data.session));
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, sess) => {
-      setSession(sess);
-    });
-    return () => listener.subscription.unsubscribe();
+    if (!supabase) {
+      return;
+    }
+
+    let active = true;
+    const client = supabase;
+    const { data: authListener } = client.auth.onAuthStateChange(
+      (_event, currentSession) => {
+        setSession(currentSession);
+        if (!currentSession) {
+          setProfile(null);
+          setTeam(null);
+          setFeedback([]);
+        }
+      }
+    );
+
+    client.auth
+      .getSession()
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) setAuthError(error.message);
+        setSession(data.session);
+        setIsLoading(false);
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        setAuthError(
+          error instanceof Error ? error.message : 'Unable to check your session.'
+        );
+        setIsLoading(false);
+      });
+
+    return () => {
+      active = false;
+      authListener.subscription.unsubscribe();
+    };
   }, []);
 
   useEffect(() => {
-    if (!session?.user) return;
-    const loadPlayerData = async () => {
-      const { data: prof } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', session.user.id)
-        .single();
+    if (!supabase || session) return;
 
-      if (prof) {
-        setProfile(prof);
-        const { data: teamData } = await supabase
+    let active = true;
+    const client = supabase;
+    const loadTeams = async () => {
+      try {
+        const { data, error } = await client
           .from('teams')
-          .select('youtube_playlist_id')
-          .eq('team_name', prof.team_name)
-          .single();
-        if (teamData?.youtube_playlist_id) {
-          setPlaylistId(teamData.youtube_playlist_id);
+          .select('team_name, division, youtube_playlist_id')
+          .order('team_name');
+        if (!active) return;
+        if (error) {
+          setAuthError(error.message);
+          return;
         }
+        const availableTeams = data ?? [];
+        setTeams(availableTeams);
+        setTeamName(availableTeams[0]?.team_name ?? '');
+      } catch (error: unknown) {
+        if (!active) return;
+        setAuthError(
+          error instanceof Error ? error.message : 'Unable to load the team list.'
+        );
       }
-
-      const { data: fb } = await supabase
-        .from('coach_feedback')
-        .select('*')
-        .eq('player_id', session.user.id)
-        .order('session_date', { ascending: false });
-      if (fb) setFeedback(fb);
     };
-    loadPlayerData();
+
+    void loadTeams();
+
+    return () => {
+      active = false;
+    };
   }, [session]);
 
-  const handleAuth = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAuthMsg('');
-    if (isSignUp) {
-      const { data, error } = await supabase.auth.signUp({ email, password });
-      if (error) return setAuthMsg(error.message);
-      if (data.user) {
-        await supabase.from('profiles').insert({
-          id: data.user.id,
-          full_name: fullName.trim(),
-          team_name: teamName,
-          role: 'player',
-        });
+  useEffect(() => {
+    if (!supabase || !session?.user) return;
+
+    let active = true;
+    const client = supabase;
+    const loadPlayerData = async () => {
+      setIsLoading(true);
+      setDataError('');
+
+      try {
+        const { data: player, error: profileError } = await client
+          .from('profiles')
+          .select('id, full_name, team_name, resource_spreadsheet_url')
+          .eq('id', session.user.id)
+          .single();
+
+        if (profileError) {
+          setDataError(profileError.message);
+          setIsLoading(false);
+          return;
+        }
+
+        const [teamResult, feedbackResult] = await Promise.all([
+          client
+            .from('teams')
+            .select('team_name, division, youtube_playlist_id')
+            .eq('team_name', player.team_name)
+            .maybeSingle(),
+          client
+            .from('coach_feedback')
+            .select('id, session_date, coach_name, notes')
+            .eq('player_id', session.user.id)
+            .order('session_date', { ascending: false }),
+        ]);
+
+        if (!active) return;
+
+        setProfile(player);
+        setTeam(teamResult.data);
+        setFeedback(feedbackResult.data ?? []);
+
+        const errors = [teamResult.error, feedbackResult.error]
+          .filter((error) => error !== null)
+          .map((error) => error.message);
+        setDataError(errors.join(' '));
+      } catch (error: unknown) {
+        if (!active) return;
+        setDataError(
+          error instanceof Error ? error.message : 'Unable to load your player information.'
+        );
+      } finally {
+        if (active) setIsLoading(false);
       }
-      setAuthMsg('Account created! Check your email to confirm or sign in.');
-    } else {
-      const { error } = await supabase.auth.signInWithPassword({
-        email,
-        password,
-      });
-      if (error) setAuthMsg(error.message);
+    };
+
+    void loadPlayerData();
+
+    return () => {
+      active = false;
+    };
+  }, [session]);
+
+  const handleAuth = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!supabase) return;
+
+    setAuthError('');
+    setAuthMessage('');
+    setIsSubmitting(true);
+
+    try {
+      if (isSignUp) {
+        const { data, error } = await supabase.auth.signUp({
+          email: email.trim(),
+          password,
+          options: {
+            data: {
+              full_name: fullName.trim(),
+              team_name: teamName,
+            },
+          },
+        });
+
+        if (error) {
+          setAuthError(error.message);
+        } else if (data.session) {
+          setAuthMessage('Your player account is ready.');
+        } else {
+          setAuthMessage(
+            'Account created. Check your email to confirm your address, then sign in.'
+          );
+        }
+      } else {
+        const { error } = await supabase.auth.signInWithPassword({
+          email: email.trim(),
+          password,
+        });
+        if (error) setAuthError(error.message);
+      }
+    } catch (error: unknown) {
+      setAuthError(
+        error instanceof Error ? error.message : 'Unable to complete sign in.'
+      );
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
-  if (!session) {
-    return (
-      <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
-        <h2 className="text-xl font-bold text-slate-900">
-          {isSignUp ? 'Spartans Player Sign Up' : 'Spartans Player Login'}
-        </h2>
-        <p className="mt-1 text-xs text-slate-500">
-          Sign in to view your court schedule, team playlist, and coach feedback.
-        </p>
+  const handleSignOut = async () => {
+    if (!supabase) return;
+    const { error } = await supabase.auth.signOut();
+    if (error) setDataError(error.message);
+  };
 
-        <form onSubmit={handleAuth} className="mt-4 space-y-3">
-          {isSignUp && (
-            <>
-              <input
-                type="text"
-                placeholder="Full Name (must match roster sheet)"
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                required
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-              <select
-                value={teamName}
-                onChange={(e) => setTeamName(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              >
-                {SPARTAN_TEAMS.map((t) => (
-                  <option key={t.name} value={t.name}>
-                    {t.name} ({t.div})
-                  </option>
-                ))}
-              </select>
-            </>
-          )}
-          <input
-            type="email"
-            placeholder="Email address"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            required
-            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-          />
-          <input
-            type="password"
-            placeholder="Password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-          />
-          {authMsg && <p className="text-xs text-amber-700">{authMsg}</p>}
-          <button
-            type="submit"
-            className="w-full rounded-lg bg-slate-900 py-2 text-sm font-semibold text-white hover:bg-slate-800"
-          >
-            {isSignUp ? 'Create Player Account' : 'Log In'}
-          </button>
-        </form>
-
-        <button
-          onClick={() => setIsSignUp(!isSignUp)}
-          className="mt-3 text-xs font-medium text-slate-600 underline"
-        >
-          {isSignUp
-            ? 'Already have an account? Log in'
-            : 'New player? Sign up here'}
-        </button>
-      </div>
-    );
-  }
-
-  const mySlots = profile ? allSchedules[profile.full_name] || [] : [];
+  const resourceUrl = getSecureUrl(profile?.resource_spreadsheet_url);
+  const playlistId = team?.youtube_playlist_id?.trim();
 
   return (
-    <div className="space-y-6 rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
-      <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-        <div>
-          <h2 className="text-xl font-bold text-slate-900">
-            Welcome, {profile?.full_name || session.user.email}
-          </h2>
-          <p className="text-sm text-slate-600">Team: {profile?.team_name}</p>
-        </div>
-        <button
-          onClick={() => supabase.auth.signOut()}
-          className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-        >
-          Sign Out
-        </button>
-      </div>
-
-      {/* 1. Personal Round-Day Court Schedule */}
-      <div>
-        <h3 className="text-base font-bold text-slate-900">
-          My Round-Day Game & Duty Times
-        </h3>
-        {mySlots.length === 0 ? (
-          <p className="mt-1 text-sm text-slate-500">
-            No matches loaded yet for {profile?.full_name}. Check back once the
-            round CSV is uploaded.
-          </p>
-        ) : (
-          <ul className="mt-2 space-y-2 text-sm">
-            {mySlots.map((slot, i) => (
-              <li
-                key={i}
-                className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2"
-              >
-                <span>
-                  <strong>{slot.time}</strong> • {slot.court} — {slot.team} vs{' '}
-                  {slot.opponent}
-                </span>
-                <span
-                  className={`rounded px-2 py-0.5 text-xs font-bold ${
-                    slot.type === 'PLAY'
-                      ? 'bg-emerald-100 text-emerald-800'
-                      : 'bg-sky-100 text-sky-800'
-                  }`}
-                >
-                  {slot.type}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-
-      {/* 2. Team YouTube Match Playlist */}
-      <div>
-        <h3 className="text-base font-bold text-slate-900">
-          {profile?.team_name} Match Recordings
-        </h3>
-        {playlistId ? (
-          <iframe
-            src={`https://youtube.com{playlistId}`}
-            title={`${profile?.team_name} Playlist`}
-            className="mt-2 aspect-video w-full rounded-lg"
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-            allowFullScreen
-          />
-        ) : (
-          <p className="mt-1 text-sm text-slate-500">
-            No YouTube playlist linked for {profile?.team_name} yet.
-          </p>
-        )}
-      </div>
-
-      {/* 3. Coach Feedback Notes */}
-      <div>
-        <h3 className="text-base font-bold text-slate-900">
-          Coach Feedback & Critiques
-        </h3>
-        {feedback.length === 0 ? (
-          <p className="mt-1 text-sm text-slate-500">
-            No coach notes posted yet.
-          </p>
-        ) : (
-          <div className="mt-2 space-y-3">
-            {feedback.map((item) => (
-              <div
-                key={item.id}
-                className="rounded-lg border border-slate-200 bg-amber-50/40 p-3 text-sm"
-              >
-                <div className="flex justify-between text-xs font-semibold text-slate-600">
-                  <span>Coach {item.coach_name}</span>
-                  <span>{item.session_date}</span>
-                </div>
-                <p className="mt-1 text-slate-800">{item.notes}</p>
+    <main className="min-h-screen bg-[#f7f7f4] text-slate-950">
+      <div className="mx-auto max-w-7xl px-5 py-10 sm:px-8 sm:py-14">
+        {!session ? (
+          <div className="grid items-center gap-10 lg:grid-cols-[1.05fr_0.95fr] lg:gap-16">
+            <section className="max-w-2xl">
+              <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-bold uppercase tracking-[0.14em] text-amber-900">
+                <ShieldCheck size={15} />
+                Your season, in one place
               </div>
-            ))}
+              <h1 className="text-4xl font-black leading-[1.08] tracking-tight sm:text-6xl">
+                Ready for your
+                <span className="block text-amber-600">next match.</span>
+              </h1>
+              <p className="mt-5 max-w-xl text-base leading-7 text-slate-600 sm:text-lg">
+                Sign in to find your game-day schedule, your team&apos;s match
+                recordings, and feedback from your coaches.
+              </p>
+
+              <div className="mt-9 grid gap-3 sm:grid-cols-3">
+                <Feature icon={<CalendarDays size={18} />} label="Game-day times" />
+                <Feature icon={<Play size={18} />} label="Team recordings" />
+                <Feature icon={<ClipboardList size={18} />} label="Coach feedback" />
+              </div>
+            </section>
+
+            <section className="mx-auto w-full max-w-md rounded-3xl border border-slate-200 bg-white p-6 shadow-[0_24px_70px_-35px_rgba(15,23,42,0.3)] sm:p-8">
+              <div className="mb-6 flex size-12 items-center justify-center rounded-2xl bg-amber-100 text-amber-800">
+                {isSignUp ? (
+                  <CircleUserRound size={23} />
+                ) : (
+                  <LockKeyhole size={22} />
+                )}
+              </div>
+              <h2 className="text-2xl font-extrabold tracking-tight">
+                {isSignUp ? 'Join your team' : 'Welcome back'}
+              </h2>
+              <p className="mt-1 text-sm text-slate-500">
+                {isSignUp
+                  ? 'Create your player account to get started.'
+                  : 'Sign in to open your player hub.'}
+              </p>
+
+              {!supabase && (
+                <div
+                  role="status"
+                  className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm leading-6 text-amber-950"
+                >
+                  Player sign-in is not configured yet. Add the Supabase
+                  environment variables and run the setup instructions in the
+                  README.
+                </div>
+              )}
+
+              <form onSubmit={handleAuth} className="mt-6 space-y-4">
+                {isSignUp && (
+                  <>
+                    <label className="block text-sm font-semibold text-slate-700">
+                      Full name
+                      <input
+                        type="text"
+                        autoComplete="name"
+                        value={fullName}
+                        onChange={(event) => setFullName(event.target.value)}
+                        required
+                        maxLength={100}
+                        placeholder="Name on the team roster"
+                        className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3 font-normal outline-none transition placeholder:text-slate-400 focus:border-amber-500 focus:ring-4 focus:ring-amber-100"
+                      />
+                    </label>
+                    <label className="block text-sm font-semibold text-slate-700">
+                      Team
+                      <select
+                        value={teamName}
+                        onChange={(event) => setTeamName(event.target.value)}
+                        required
+                        disabled={!teams.length}
+                        className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3 font-normal outline-none transition focus:border-amber-500 focus:ring-4 focus:ring-amber-100 disabled:bg-slate-50"
+                      >
+                        {teams.length === 0 && (
+                          <option value="">No teams available</option>
+                        )}
+                        {teams.map((availableTeam) => (
+                          <option
+                            key={availableTeam.team_name}
+                            value={availableTeam.team_name}
+                          >
+                            {availableTeam.team_name} · {availableTeam.division}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </>
+                )}
+                <label className="block text-sm font-semibold text-slate-700">
+                  Email address
+                  <input
+                    type="email"
+                    autoComplete="email"
+                    value={email}
+                    onChange={(event) => setEmail(event.target.value)}
+                    required
+                    placeholder="you@example.com"
+                    className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3 font-normal outline-none transition placeholder:text-slate-400 focus:border-amber-500 focus:ring-4 focus:ring-amber-100"
+                  />
+                </label>
+                <label className="block text-sm font-semibold text-slate-700">
+                  Password
+                  <input
+                    type="password"
+                    autoComplete={isSignUp ? 'new-password' : 'current-password'}
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                    required
+                    minLength={8}
+                    placeholder="At least 8 characters"
+                    className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3 font-normal outline-none transition placeholder:text-slate-400 focus:border-amber-500 focus:ring-4 focus:ring-amber-100"
+                  />
+                </label>
+
+                {authError && (
+                  <p
+                    role="alert"
+                    className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800"
+                  >
+                    {authError}
+                  </p>
+                )}
+                {authMessage && (
+                  <p
+                    role="status"
+                    className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800"
+                  >
+                    {authMessage}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={!supabase || isSubmitting || (isSignUp && !teams.length)}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-950 px-4 py-3.5 text-sm font-bold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {isSubmitting
+                    ? 'Please wait…'
+                    : isSignUp
+                      ? 'Create player account'
+                      : 'Sign in'}
+                  {!isSubmitting && <ArrowUpRight size={17} />}
+                </button>
+              </form>
+
+              <p className="mt-5 text-center text-sm text-slate-500">
+                {isSignUp ? 'Already have an account?' : 'New to the portal?'}{' '}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsSignUp(!isSignUp);
+                    setAuthError('');
+                    setAuthMessage('');
+                  }}
+                  className="font-bold text-slate-900 underline decoration-amber-500 decoration-2 underline-offset-4 hover:text-amber-800"
+                >
+                  {isSignUp ? 'Sign in' : 'Create an account'}
+                </button>
+              </p>
+              <p className="mt-6 flex items-center justify-center gap-1.5 text-xs text-slate-400">
+                <ShieldCheck size={14} />
+                Your player information is private to your account.
+              </p>
+            </section>
           </div>
+        ) : (
+          <section>
+            <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
+              <div>
+                <p className="mb-2 text-xs font-bold uppercase tracking-[0.18em] text-amber-700">
+                  Player dashboard
+                </p>
+                <h1 className="text-3xl font-black tracking-tight sm:text-4xl">
+                  {profile ? `Good to see you, ${profile.full_name.split(' ')[0]}.` : 'Your player hub'}
+                </h1>
+                <p className="mt-2 text-slate-600">
+                  {profile
+                    ? `${profile.team_name}${team ? ` · ${team.division}` : ''}`
+                    : 'Loading your team information…'}
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600">
+                <span>
+                  Signed in as{' '}
+                  <span className="font-semibold text-slate-900">
+                    {session.user.email}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  className="ml-3 inline-flex items-center gap-1.5 font-bold text-slate-800 underline decoration-amber-500 decoration-2 underline-offset-4 hover:text-amber-800"
+                >
+                  <LogOut size={14} />
+                  Sign out
+                </button>
+              </div>
+            </div>
+
+            {dataError && (
+              <p
+                role="alert"
+                className="mb-6 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"
+              >
+                Some player information could not be loaded: {dataError}
+              </p>
+            )}
+
+            {isLoading ? (
+              <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
+                Loading your player information…
+              </div>
+            ) : profile ? (
+              <div className="grid gap-5 lg:grid-cols-2">
+                <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-7">
+                  <div className="flex items-start justify-between gap-4">
+                    <div className="flex items-center gap-3">
+                      <span className="flex size-11 items-center justify-center rounded-xl bg-amber-100 text-amber-800">
+                        <CalendarDays size={21} />
+                      </span>
+                      <div>
+                        <h2 className="font-extrabold">Game-day schedule</h2>
+                        <p className="text-sm text-slate-500">
+                          Your player resource and match times
+                        </p>
+                      </div>
+                    </div>
+                    <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-800">
+                      Player resource
+                    </span>
+                  </div>
+                  <div className="mt-6 rounded-xl bg-slate-50 p-5">
+                    <p className="text-sm leading-6 text-slate-600">
+                      Open your personal resource spreadsheet for your round
+                      dates, game times, courts, and team duties.
+                    </p>
+                    {resourceUrl ? (
+                      <a
+                        href={resourceUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="mt-4 inline-flex items-center gap-2 rounded-lg bg-slate-950 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-slate-800"
+                      >
+                        View my schedule
+                        <ArrowUpRight size={16} />
+                      </a>
+                    ) : (
+                      <p className="mt-4 rounded-lg border border-dashed border-slate-300 px-3 py-3 text-sm text-slate-500">
+                        Your coach hasn&apos;t linked your spreadsheet yet.
+                      </p>
+                    )}
+                    {profile.resource_spreadsheet_url && !resourceUrl && (
+                      <p className="mt-2 text-xs text-rose-700">
+                        The schedule link is invalid. Ask a coach to update it to an HTTPS link.
+                      </p>
+                    )}
+                  </div>
+                </section>
+
+                <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-7">
+                  <div className="flex items-center gap-3">
+                    <span className="flex size-11 items-center justify-center rounded-xl bg-rose-100 text-rose-700">
+                      <Play size={20} />
+                    </span>
+                    <div>
+                      <h2 className="font-extrabold">Team match recordings</h2>
+                      <p className="text-sm text-slate-500">
+                        {profile.team_name} playlist
+                      </p>
+                    </div>
+                  </div>
+                  {playlistId ? (
+                    <iframe
+                      src={`https://www.youtube-nocookie.com/embed/videoseries?list=${encodeURIComponent(playlistId)}`}
+                      title={`${profile.team_name} recorded games`}
+                      className="mt-5 aspect-video w-full rounded-xl bg-slate-100"
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                      referrerPolicy="strict-origin-when-cross-origin"
+                      allowFullScreen
+                    />
+                  ) : (
+                    <p className="mt-5 rounded-xl bg-slate-50 px-4 py-5 text-sm text-slate-500">
+                      Your team&apos;s recordings will appear here when the coach
+                      links a playlist.
+                    </p>
+                  )}
+                  {team && (
+                    <p className="mt-3 text-xs font-medium text-slate-500">
+                      {team.division}
+                    </p>
+                  )}
+                </section>
+
+                <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:col-span-2 sm:p-7">
+                  <div className="flex items-center gap-3">
+                    <span className="flex size-11 items-center justify-center rounded-xl bg-sky-100 text-sky-800">
+                      <ClipboardList size={21} />
+                    </span>
+                    <div>
+                      <h2 className="font-extrabold">Feedback from your coaches</h2>
+                      <p className="text-sm text-slate-500">
+                        Notes and pointers shared with you
+                      </p>
+                    </div>
+                  </div>
+                  {feedback.length ? (
+                    <div className="mt-5 grid gap-3 md:grid-cols-2">
+                      {feedback.map((item) => (
+                        <article
+                          key={item.id}
+                          className="rounded-xl border border-slate-200 bg-[#fbfbf9] p-4"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-sm font-bold text-slate-900">
+                              {item.coach_name}
+                            </span>
+                            <time
+                              dateTime={item.session_date}
+                              className="text-xs font-medium text-slate-500"
+                            >
+                              {formatSessionDate(item.session_date)}
+                            </time>
+                          </div>
+                          <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-slate-700">
+                            {item.notes}
+                          </p>
+                        </article>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="mt-5 rounded-xl bg-slate-50 px-4 py-5 text-sm text-slate-500">
+                      No feedback has been shared with you yet. Check back after
+                      your next training session.
+                    </p>
+                  )}
+                </section>
+              </div>
+            ) : (
+              <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center">
+                <p className="font-semibold text-slate-900">
+                  Your player profile is not available.
+                </p>
+                <p className="mt-2 text-sm text-slate-600">
+                  Contact a coach to make sure your account is linked to a team.
+                </p>
+              </div>
+            )}
+          </section>
         )}
+
+        <footer className="mt-12 flex items-center justify-center gap-2 text-xs text-slate-400">
+          <CheckCircle2 size={14} />
+          Player information is only available to your signed-in account.
+        </footer>
       </div>
+    </main>
+  );
+}
+
+function Feature({ icon, label }: { icon: ReactNode; label: string }) {
+  return (
+    <div className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3 py-3 text-sm font-semibold text-slate-700 shadow-sm">
+      <span className="text-amber-700">{icon}</span>
+      {label}
     </div>
   );
-};
+}

@@ -1,5 +1,23 @@
 This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
 
+## Player portal setup
+
+The player portal uses Supabase Auth and Supabase tables for team playlists,
+player spreadsheet links, and coach feedback.
+
+1. Copy `.env.example` to `.env.local` and set
+   `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` from your
+   Supabase project. These are public client credentials; never put a
+   service-role key in a `NEXT_PUBLIC_` variable.
+2. Run [`supabase/schema.sql`](./supabase/schema.sql) in the Supabase SQL Editor.
+   This creates the tables, player-profile signup trigger, team list, and
+   row-level security policies.
+3. In Supabase, set each team's `youtube_playlist_id` and each player's
+   `resource_spreadsheet_url` in the `teams` and `profiles` tables. Add coach
+   feedback to `coach_feedback` using an authorized admin workflow. Share each
+   spreadsheet only with its intended players.
+4. Restart the Next.js dev server after changing environment variables.
+
 ## Getting Started
 
 First, run the development server:
