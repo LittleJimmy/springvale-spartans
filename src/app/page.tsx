@@ -1,16 +1,28 @@
 'use client';
 
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { ArrowRight, Volleyball } from 'lucide-react';
 import { ClubBoard } from '../components/ClubBoard';
 import { PlayerPortal } from '../components/PlayerPortal';
 import { ScheduleGenerator } from '../components/ScheduleGenerator';
 import { YOUTUBE_VIDEOS } from '../data/clubData';
 
-type PageTab = 'hub' | 'schedule' | 'portal';
+type PageTab = 'hub' | 'schedule' | 'portal' | 'coaches' | 'admin';
+type StaffRole = 'admin' | 'coach' | 'player' | null;
 
 export default function Home() {
   const [activeTab, setActiveTab] = useState<PageTab>('hub');
+  const [accountRole, setAccountRole] = useState<StaffRole>(null);
+  const hasCoachAccess = accountRole === 'admin' || accountRole === 'coach';
+
+  const handleRoleChange = useCallback((role: StaffRole) => {
+    setAccountRole(role);
+    setActiveTab((currentTab) => {
+      if (role === 'admin') return currentTab;
+      if (role === 'coach') return currentTab === 'admin' ? 'coaches' : currentTab;
+      return currentTab === 'admin' || currentTab === 'coaches' ? 'hub' : currentTab;
+    });
+  }, []);
 
   return (
     <div className="min-h-screen bg-[#f7f7f4] text-slate-950">
@@ -35,7 +47,11 @@ export default function Home() {
                   ? 'CLUB HUB'
                   : activeTab === 'schedule'
                     ? 'ROUND SCHEDULE'
-                    : 'PLAYER HUB'}
+                  : activeTab === 'coaches'
+                      ? 'COACHES'
+                    : activeTab === 'admin'
+                      ? 'ADMIN'
+                      : 'PLAYER HUB'}
               </span>
             </span>
           </button>
@@ -76,6 +92,34 @@ export default function Home() {
             >
               Player Portal
             </button>
+            {hasCoachAccess && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('coaches')}
+                aria-current={activeTab === 'coaches' ? 'page' : undefined}
+                className={`rounded-full px-4 py-2 text-sm font-bold transition ${
+                  activeTab === 'coaches'
+                    ? 'bg-slate-950 text-white'
+                    : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                Coaches
+              </button>
+            )}
+            {accountRole === 'admin' && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('admin')}
+                aria-current={activeTab === 'admin' ? 'page' : undefined}
+                className={`rounded-full px-4 py-2 text-sm font-bold transition ${
+                  activeTab === 'admin'
+                    ? 'bg-slate-950 text-white'
+                    : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                Admin
+              </button>
+            )}
           </nav>
         </div>
       </header>
@@ -88,37 +132,49 @@ export default function Home() {
         </main>
       ) : (
         <main className="mx-auto max-w-7xl px-5 py-9 sm:px-8 sm:py-12">
-          <section className="relative overflow-hidden rounded-3xl bg-slate-950 px-6 py-10 text-white sm:px-10 sm:py-14">
-            <div className="absolute -right-10 -top-20 size-72 rounded-full border-40p border-white/5" />
-            <div className="relative max-w-2xl">
-              <p className="text-xs font-bold uppercase tracking-[0.2em] text-amber-400">
-                Springvale Spartans
-              </p>
-              <h1 className="mt-3 text-4xl font-black tracking-tight sm:text-5xl">
-                Play together.
-                <span className="block text-amber-400">Rise together.</span>
-              </h1>
-              <p className="mt-4 max-w-xl leading-7 text-slate-300">
-                Club updates, training times, and match highlights — all in one
-                place. Players can sign in for their personal game schedule and
-                team resources.
-              </p>
-              <button
-                type="button"
-                onClick={() => setActiveTab('portal')}
-                className="mt-7 inline-flex items-center gap-2 rounded-xl bg-amber-400 px-5 py-3 text-sm font-extrabold text-slate-950 transition hover:bg-amber-300"
-              >
-                Open player portal
-                <ArrowRight size={17} />
-              </button>
-            </div>
-          </section>
+          {activeTab === 'hub' && (
+            <section className="relative overflow-hidden rounded-3xl bg-slate-950 px-6 py-10 text-white sm:px-10 sm:py-14">
+              <div className="absolute -right-10 -top-20 size-72 rounded-full border-40p border-white/5" />
+              <div className="relative max-w-2xl">
+                <p className="text-xs font-bold uppercase tracking-[0.2em] text-amber-400">
+                  Springvale Spartans
+                </p>
+                <h1 className="mt-3 text-4xl font-black tracking-tight sm:text-5xl">
+                  Play together.
+                  <span className="block text-amber-400">Rise together.</span>
+                </h1>
+                <p className="mt-4 max-w-xl leading-7 text-slate-300">
+                  Club updates, training times, and match highlights — all in one
+                  place. Players can sign in for their personal game schedule and
+                  team resources.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('portal')}
+                  className="mt-7 inline-flex items-center gap-2 rounded-xl bg-amber-400 px-5 py-3 text-sm font-extrabold text-slate-950 transition hover:bg-amber-300"
+                >
+                  Open player portal
+                  <ArrowRight size={17} />
+                </button>
+              </div>
+            </section>
+          )}
 
           <div className="mt-7">
-            <ClubBoard />
+            <ClubBoard
+              mode={
+                activeTab === 'coaches'
+                  ? 'coaches'
+                  : activeTab === 'admin'
+                    ? 'admin'
+                    : 'hub'
+              }
+              onRoleChange={handleRoleChange}
+            />
           </div>
 
-          <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-7">
+          {activeTab === 'hub' && (
+            <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-7">
             <div className="flex flex-wrap items-end justify-between gap-3">
               <div>
                 <p className="text-xs font-bold uppercase tracking-[0.16em] text-amber-700">
@@ -153,7 +209,8 @@ export default function Home() {
                 </div>
               ))}
             </div>
-          </section>
+            </section>
+          )}
         </main>
       )}
     </div>

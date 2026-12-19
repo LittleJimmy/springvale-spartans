@@ -7,19 +7,20 @@ roles: player, coach, and administrator. Players can belong to multiple teams,
 such as a mixed team and a men's or women's team. They can view club posts,
 training plans, fixtures and playlists for each assigned team, and (when signed
 in) those teams' sheets. Coaches and the administrator can publish club updates,
-manage training and drills, upload team sheets, and add player feedback. Only
-the administrator can promote players to coaches, change coaches back to players,
-or update account team assignments.
+manage training and drills, upload team sheets, and add player feedback from the
+Coaches tab. The administrator also has a separate Admin tab for account roles
+and team assignments. Each new training session requires either a spreadsheet
+upload or an HTTPS sheet link.
 
 1. Copy `.env.example` to `.env.local` and set
    `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` from your
    Supabase project. These are public client credentials; never put a
    service-role key in a `NEXT_PUBLIC_` variable.
 2. Run [`supabase/schema.sql`](./supabase/schema.sql) in the Supabase SQL Editor.
-   This creates the tables, private team-sheet storage bucket, player/team
-   membership records, signup trigger, role and team-management functions, and
-   row-level security policies. Existing players' current team assignments are
-   migrated automatically.
+   This creates the tables, private team-sheet and training-schedule storage
+   buckets, player/team membership records, signup trigger, role and team-
+   management functions, and row-level security policies. Existing players'
+   current team assignments are migrated automatically.
 3. Create the first admin as a normal account, then promote that account from
    the Supabase SQL Editor. Replace the email with the account's email:
 
@@ -33,9 +34,9 @@ or update account team assignments.
 
    The database enforces a single administrator. All public sign-ups receive
    the `player` role; the administrator can promote/demote player and coach
-   accounts from the Club Hub and assign each account to one or more teams. New
-   players choose all their teams during sign-up. Do not grant users access to
-   update their own profile role or team assignments.
+   accounts and assign each account to one or more teams from the Admin tab.
+   New players choose all their teams during sign-up. Do not grant users access
+   to update their own profile role or team assignments.
 4. Set each player's `resource_spreadsheet_url` in `profiles` as needed. The
    Rebound season calendar and fixture results are fetched from
    `reboundvictoria.com.au`; team playlists are matched by team name from the

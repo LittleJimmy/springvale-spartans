@@ -44,6 +44,10 @@ interface TrainingSession {
   end_time: string;
   group_name: string;
   venue: string;
+  drill_sheet_url?: string | null;
+  drill_sheet_path?: string | null;
+  drill_sheet_name?: string | null;
+  drill_sheet_signed_url?: string;
   drills: Drill[];
 }
 
@@ -78,6 +82,17 @@ const days = [
   'Sunday',
 ];
 
+const spreadsheetMimeTypes: Record<string, string> = {
+  csv: 'text/csv',
+  xls: 'application/vnd.ms-excel',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+};
+
+interface ClubBoardProps {
+  mode?: 'hub' | 'coaches' | 'admin';
+  onRoleChange?: (role: AccountRole | null) => void;
+}
+
 function displayTime(value: string) {
   return value.slice(0, 5);
 }
@@ -93,11 +108,21 @@ function displayDate(value: string) {
       }).format(date);
 }
 
+function getHttpsUrl(value: string | null | undefined) {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
 function messageFromError(error: unknown, fallback: string) {
   return error instanceof Error ? error.message : fallback;
 }
 
-export function ClubBoard() {
+export function ClubBoard({ mode = 'hub', onRoleChange }: ClubBoardProps) {
   const [session, setSession] = useState<Session | null>(null);
   const [accountProfile, setAccountProfile] = useState<{
     userId: string;
@@ -143,6 +168,10 @@ export function ClubBoard() {
   const role = activeProfile?.role ?? null;
   const adminName = activeProfile?.fullName ?? 'Club Admin';
   const isCheckingRole = Boolean(session && !activeProfile);
+
+  useEffect(() => {
+    onRoleChange?.(role);
+  }, [onRoleChange, role]);
 
   useEffect(() => {
     if (!supabase) return;
@@ -226,7 +255,9 @@ export function ClubBoard() {
           .order('created_at', { ascending: false }),
         client
           .from('training_sessions')
-          .select('id, day_of_week, start_time, end_time, group_name, venue'),
+          .select(
+            'id, day_of_week, start_time, end_time, group_name, venue, drill_sheet_url, drill_sheet_path, drill_sheet_name'
+          ),
         client
           .from('training_drills')
           .select('id, training_session_id, start_time, end_time, title, details')
@@ -245,18 +276,30 @@ export function ClubBoard() {
       setDataError('');
 
       const loadedDrills = drillResult.data ?? [];
-      const loadedSessions = (sessionResult.data ?? [])
-        .map((training) => ({
-          ...training,
-          drills: loadedDrills.filter(
-            (drill) => drill.training_session_id === training.id
-          ),
-        }))
-        .sort(
+      const loadedSessions = await Promise.all(
+        (sessionResult.data ?? []).map(async (training) => {
+          let drillSheetSignedUrl: string | undefined;
+          if (session && training.drill_sheet_path) {
+            const { data, error } = await client.storage
+              .from('training-schedules')
+              .createSignedUrl(training.drill_sheet_path, 60 * 60);
+            if (error) throw new Error(error.message);
+            drillSheetSignedUrl = data.signedUrl;
+          }
+          return {
+            ...training,
+            drill_sheet_signed_url: drillSheetSignedUrl,
+            drills: loadedDrills.filter(
+              (drill) => drill.training_session_id === training.id
+            ),
+          };
+        })
+      );
+      loadedSessions.sort(
           (left, right) =>
             days.indexOf(left.day_of_week) - days.indexOf(right.day_of_week) ||
             left.start_time.localeCompare(right.start_time)
-        );
+      );
 
       setAnnouncements(announcementResult.data ?? []);
       setTrainingSessions(loadedSessions);
@@ -383,14 +426,64 @@ export function ClubBoard() {
       event,
       async () => {
         if (!supabase || !session) throw new Error('Sign in as club staff first.');
+        const sheetUrlInput = String(formData.get('drill_sheet_url') ?? '').trim();
+        const uploadedFileValue = formData.get('drill_sheet_file');
+        const sheetFile =
+          uploadedFileValue instanceof File && uploadedFileValue.size > 0
+            ? uploadedFileValue
+            : null;
+        if (Boolean(sheetUrlInput) === Boolean(sheetFile)) {
+          throw new Error('Add either a spreadsheet link or upload a spreadsheet.');
+        }
+
+        const sheetUrl = sheetUrlInput ? getHttpsUrl(sheetUrlInput) : null;
+        if (sheetUrlInput && !sheetUrl) {
+          throw new Error('Spreadsheet links must use HTTPS.');
+        }
+
+        let filePath: string | null = null;
+        if (sheetFile) {
+          const extension = sheetFile.name.split('.').pop()?.toLowerCase() ?? '';
+          const allowedExtensions = ['csv', 'xlsx', 'xls'];
+          if (!allowedExtensions.includes(extension)) {
+            throw new Error('Upload a CSV or Excel spreadsheet.');
+          }
+          if (sheetFile.size > 10 * 1024 * 1024) {
+            throw new Error('Drill spreadsheets must be 10 MB or smaller.');
+          }
+
+          filePath = `${crypto.randomUUID()}.${extension}`;
+          const bucket = supabase.storage.from('training-schedules');
+          const { error: uploadError } = await bucket.upload(filePath, sheetFile, {
+            contentType: spreadsheetMimeTypes[extension],
+            upsert: false,
+          });
+          if (uploadError) throw new Error(uploadError.message);
+        }
+
         const { error } = await supabase.from('training_sessions').insert({
           day_of_week: String(formData.get('day_of_week') ?? ''),
           start_time: String(formData.get('start_time') ?? ''),
           end_time: String(formData.get('end_time') ?? ''),
           group_name: String(formData.get('group_name') ?? '').trim(),
           venue: String(formData.get('venue') ?? '').trim(),
+          drill_sheet_url: sheetUrl,
+          drill_sheet_path: filePath,
+          drill_sheet_name: sheetFile?.name ?? null,
         });
-        if (error) throw new Error(error.message);
+        if (error) {
+          if (filePath) {
+            const { error: cleanupError } = await supabase.storage
+              .from('training-schedules')
+              .remove([filePath]);
+            throw new Error(
+              cleanupError
+                ? `${error.message} The uploaded spreadsheet could not be removed: ${cleanupError.message}`
+                : error.message
+            );
+          }
+          throw new Error(error.message);
+        }
         form.reset();
       },
       'Training session added.'
@@ -553,7 +646,8 @@ export function ClubBoard() {
     table: 'club_announcements' | 'training_sessions' | 'training_drills' | 'team_sheets',
     id: string,
     success: string,
-    filePath?: string
+    filePath?: string | null,
+    fileBucket: 'team-sheets' | 'training-schedules' = 'team-sheets'
   ) => {
     if (!supabase || (role !== 'admin' && role !== 'coach')) return;
     setActionError('');
@@ -564,7 +658,7 @@ export function ClubBoard() {
       if (filePath) {
         await loadClubData();
         const { error: storageError } = await supabase.storage
-          .from('team-sheets')
+          .from(fileBucket)
           .remove([filePath]);
         if (storageError) throw new Error(`Record removed, but file cleanup failed: ${storageError.message}`);
       } else {
@@ -704,11 +798,11 @@ export function ClubBoard() {
         </p>
       )}
 
-      {isStaff && (
+      {isStaff && mode === 'coaches' && (
         <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7">
           <div className="mb-5">
             <p className="text-xs font-bold uppercase tracking-[0.16em] text-amber-700">
-              {isAdmin ? 'Administrator and coach tools' : 'Coach tools'}
+              {isAdmin ? 'Coach and admin tools' : 'Coach tools'}
             </p>
             <h2 className="mt-1 text-xl font-extrabold">Manage club information</h2>
           </div>
@@ -784,6 +878,35 @@ export function ClubBoard() {
                 Venue
                 <input name="venue" required maxLength={200} placeholder="Training venue" className="mt-1 block w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 font-normal" />
               </label>
+              <fieldset className="space-y-3 rounded-lg border border-slate-200 bg-white p-3">
+                <legend className="px-1 text-sm font-semibold text-slate-700">
+                  Drill timetable spreadsheet (choose one)
+                </legend>
+                <label className="block text-sm font-medium text-slate-700">
+                  Google Sheets or spreadsheet link
+                  <input
+                    name="drill_sheet_url"
+                    type="url"
+                    placeholder="https://docs.google.com/spreadsheets/…"
+                    className="mt-1 block w-full rounded-lg border border-slate-200 px-3 py-2 font-normal"
+                  />
+                </label>
+                <p className="text-center text-xs font-semibold uppercase tracking-wide text-slate-400">
+                  or upload
+                </p>
+                <label className="block text-sm font-medium text-slate-700">
+                  Spreadsheet file
+                  <input
+                    name="drill_sheet_file"
+                    type="file"
+                    accept=".csv,.xlsx,.xls"
+                    className="mt-1 block w-full text-sm text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-slate-100 file:px-3 file:py-2 file:font-semibold"
+                  />
+                </label>
+                <p className="text-xs text-slate-500">
+                  CSV or Excel · 10 MB maximum. For Google Sheets, ensure players have view access.
+                </p>
+              </fieldset>
               <button disabled={isSubmitting} className="inline-flex items-center gap-2 rounded-lg bg-slate-950 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50">
                 <CalendarPlus size={15} /> Add training
               </button>
@@ -920,79 +1043,87 @@ export function ClubBoard() {
               Save feedback
             </button>
           </form>
-          {isAdmin && (
-            <section className="mt-5 rounded-xl border border-slate-200 p-4">
-              <h3 className="font-bold">Manage player and coach accounts</h3>
-              <p className="mt-1 text-sm text-slate-500">
-                You can promote players to coach or change coaches back to players. The administrator role stays reserved for your account.
-              </p>
-              <div className="mt-3 divide-y divide-slate-100">
-                {directory
-                  .filter((player) => player.role !== 'admin')
-                  .map((player) => (
-                    <div
-                      key={player.id}
-                      className="flex flex-wrap items-center justify-between gap-3 py-3"
+          {actionError && <p role="alert" className="mt-4 rounded-lg bg-rose-50 px-3 py-2.5 text-sm text-rose-800">{actionError}</p>}
+          {successMessage && <p role="status" className="mt-4 rounded-lg bg-emerald-50 px-3 py-2.5 text-sm text-emerald-800">{successMessage}</p>}
+        </section>
+      )}
+
+      {isAdmin && mode === 'admin' && (
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7">
+          <div className="mb-5">
+            <p className="text-xs font-bold uppercase tracking-[0.16em] text-amber-700">
+              Administrator only
+            </p>
+            <h2 className="mt-1 text-xl font-extrabold">Manage accounts</h2>
+            <p className="mt-1 text-sm text-slate-500">
+              Promote players to coaches, return coaches to player accounts, and update team assignments.
+            </p>
+          </div>
+          <div className="divide-y divide-slate-100">
+            {directory
+              .filter((player) => player.role !== 'admin')
+              .map((player) => (
+                <div
+                  key={player.id}
+                  className="flex flex-wrap items-center justify-between gap-3 py-3"
+                >
+                  <p className="text-sm font-semibold text-slate-800">
+                    {player.full_name}
+                    <span className="ml-2 font-normal text-slate-500">
+                      {player.team_names.join(', ') || 'No teams'} · {player.role}
+                    </span>
+                  </p>
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={() => void changeAccountRole(player)}
+                    className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    {player.role === 'player' ? 'Promote to coach' : 'Make player'}
+                  </button>
+                  <details
+                    key={`${player.id}-${player.team_names.join('|')}`}
+                    className="basis-full rounded-lg border border-slate-200 bg-slate-50 p-3"
+                  >
+                    <summary className="cursor-pointer text-sm font-bold text-slate-700">
+                      Assign teams
+                    </summary>
+                    <form
+                      onSubmit={(event) => void changeAccountTeams(event, player)}
+                      className="mt-3 space-y-3"
                     >
-                      <p className="text-sm font-semibold text-slate-800">
-                        {player.full_name}
-                        <span className="ml-2 font-normal text-slate-500">
-                          {player.team_names.join(', ') || 'No teams'} · {player.role}
-                        </span>
-                      </p>
-                      <button
-                        type="button"
-                        disabled={isSubmitting}
-                        onClick={() => void changeAccountRole(player)}
-                        className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-                      >
-                        {player.role === 'player' ? 'Promote to coach' : 'Make player'}
-                      </button>
-                      <details
-                        key={`${player.id}-${player.team_names.join('|')}`}
-                        className="basis-full rounded-lg border border-slate-200 bg-slate-50 p-3"
-                      >
-                        <summary className="cursor-pointer text-sm font-bold text-slate-700">
-                          Assign teams
-                        </summary>
-                        <form
-                          onSubmit={(event) => void changeAccountTeams(event, player)}
-                          className="mt-3 space-y-3"
-                        >
-                          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                            {teams.map((team) => (
-                              <label
-                                key={team.team_name}
-                                className="flex items-center gap-2 text-sm text-slate-700"
-                              >
-                                <input
-                                  type="checkbox"
-                                  name="team_names"
-                                  value={team.team_name}
-                                  defaultChecked={player.team_names.includes(team.team_name)}
-                                  className="size-4 rounded border-slate-300 accent-amber-600"
-                                />
-                                {team.team_name}
-                              </label>
-                            ))}
-                          </div>
-                          <button
-                            type="submit"
-                            disabled={isSubmitting}
-                            className="rounded-lg bg-slate-950 px-3 py-2 text-sm font-bold text-white disabled:opacity-50"
+                      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                        {teams.map((team) => (
+                          <label
+                            key={team.team_name}
+                            className="flex items-center gap-2 text-sm text-slate-700"
                           >
-                            Save team assignments
-                          </button>
-                        </form>
-                      </details>
-                    </div>
-                  ))}
-                {directory.filter((player) => player.role !== 'admin').length === 0 && (
-                  <p className="py-3 text-sm text-slate-500">No player or coach accounts are available yet.</p>
-                )}
-              </div>
-            </section>
-          )}
+                            <input
+                              type="checkbox"
+                              name="team_names"
+                              value={team.team_name}
+                              defaultChecked={player.team_names.includes(team.team_name)}
+                              className="size-4 rounded border-slate-300 accent-amber-600"
+                            />
+                            {team.team_name}
+                          </label>
+                        ))}
+                      </div>
+                      <button
+                        type="submit"
+                        disabled={isSubmitting}
+                        className="rounded-lg bg-slate-950 px-3 py-2 text-sm font-bold text-white disabled:opacity-50"
+                      >
+                        Save team assignments
+                      </button>
+                    </form>
+                  </details>
+                </div>
+              ))}
+            {directory.filter((player) => player.role !== 'admin').length === 0 && (
+              <p className="py-3 text-sm text-slate-500">No player or coach accounts are available yet.</p>
+            )}
+          </div>
           {actionError && <p role="alert" className="mt-4 rounded-lg bg-rose-50 px-3 py-2.5 text-sm text-rose-800">{actionError}</p>}
           {successMessage && <p role="status" className="mt-4 rounded-lg bg-emerald-50 px-3 py-2.5 text-sm text-emerald-800">{successMessage}</p>}
         </section>
@@ -1021,7 +1152,7 @@ export function ClubBoard() {
                       {announcement.author_name} · {displayDate(announcement.created_at)}
                     </p>
                   </div>
-                  {isStaff && (
+                  {isStaff && mode === 'coaches' && (
                     <button type="button" aria-label={`Delete ${announcement.title}`} onClick={() => void deleteRecord('club_announcements', announcement.id, 'Announcement removed.')} className="rounded-md p-1.5 text-slate-400 hover:bg-white hover:text-rose-700">
                       <Trash2 size={16} />
                     </button>
@@ -1062,12 +1193,37 @@ export function ClubBoard() {
                       {training.group_name} · {training.venue}
                     </p>
                   </div>
-                  {isStaff && !training.id.startsWith('sample-') && (
-                    <button type="button" aria-label={`Delete ${training.day_of_week} training`} onClick={() => void deleteRecord('training_sessions', training.id, 'Training session removed.')} className="rounded-md p-1.5 text-slate-400 hover:bg-slate-50 hover:text-rose-700">
+                  {isStaff && mode === 'coaches' && !training.id.startsWith('sample-') && (
+                    <button type="button" aria-label={`Delete ${training.day_of_week} training`} onClick={() => void deleteRecord('training_sessions', training.id, 'Training session removed.', training.drill_sheet_path, 'training-schedules')} className="rounded-md p-1.5 text-slate-400 hover:bg-slate-50 hover:text-rose-700">
                       <Trash2 size={16} />
                     </button>
                   )}
                 </div>
+                {training.drill_sheet_url && getHttpsUrl(training.drill_sheet_url) && (
+                  <a
+                    href={getHttpsUrl(training.drill_sheet_url) ?? undefined}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="mt-2 inline-flex text-sm font-bold text-slate-700 underline decoration-amber-500 decoration-2 underline-offset-4"
+                  >
+                    View drill timetable spreadsheet
+                  </a>
+                )}
+                {training.drill_sheet_path && training.drill_sheet_signed_url && (
+                  <a
+                    href={training.drill_sheet_signed_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="mt-2 inline-flex text-sm font-bold text-slate-700 underline decoration-amber-500 decoration-2 underline-offset-4"
+                  >
+                    View {training.drill_sheet_name ?? 'drill timetable spreadsheet'}
+                  </a>
+                )}
+                {training.drill_sheet_path && !training.drill_sheet_signed_url && (
+                  <p className="mt-2 text-sm text-slate-500">
+                    Sign in to view {training.drill_sheet_name ?? 'the drill timetable spreadsheet'}.
+                  </p>
+                )}
                 {training.drills.length > 0 && (
                   <div className="mt-3 space-y-2 border-l-2 border-amber-300 pl-3">
                     {training.drills.map((drill) => (
@@ -1081,7 +1237,7 @@ export function ClubBoard() {
                           </p>
                           {drill.details && <p className="mt-0.5 text-slate-600">{drill.details}</p>}
                         </div>
-                        {isStaff && (
+                        {isStaff && mode === 'coaches' && (
                           <button type="button" aria-label={`Delete drill ${drill.title}`} onClick={() => void deleteRecord('training_drills', drill.id, 'Drill removed.')} className="rounded-md p-1 text-slate-400 hover:text-rose-700">
                             <Trash2 size={15} />
                           </button>
@@ -1128,7 +1284,7 @@ export function ClubBoard() {
                       View
                     </a>
                   )}
-                  {isStaff && (
+                  {isStaff && mode === 'coaches' && (
                     <button type="button" aria-label={`Delete ${sheet.file_name}`} onClick={() => void deleteRecord('team_sheets', sheet.id, 'Team sheet removed.', sheet.file_path)} className="rounded-md p-1.5 text-slate-400 hover:text-rose-700">
                       <Trash2 size={16} />
                     </button>

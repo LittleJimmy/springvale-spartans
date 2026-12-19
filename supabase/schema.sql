@@ -205,6 +205,31 @@ create table if not exists public.training_sessions (
   unique (day_of_week, start_time, group_name)
 );
 
+alter table public.training_sessions
+  add column if not exists drill_sheet_url text,
+  add column if not exists drill_sheet_path text,
+  add column if not exists drill_sheet_name text;
+
+do $$
+begin
+  alter table public.training_sessions
+    drop constraint if exists training_sessions_drill_sheet_source_check;
+  alter table public.training_sessions
+    add constraint training_sessions_drill_sheet_source_check
+    check (not (drill_sheet_url is not null and drill_sheet_path is not null));
+  alter table public.training_sessions
+    drop constraint if exists training_sessions_drill_sheet_https_check;
+  alter table public.training_sessions
+    add constraint training_sessions_drill_sheet_https_check
+    check (drill_sheet_url is null or drill_sheet_url ~* '^https://');
+  alter table public.training_sessions
+    drop constraint if exists training_sessions_drill_sheet_path_name_check;
+  alter table public.training_sessions
+    add constraint training_sessions_drill_sheet_path_name_check
+    check ((drill_sheet_path is null) = (drill_sheet_name is null));
+end;
+$$;
+
 create table if not exists public.training_drills (
   id uuid primary key default gen_random_uuid(),
   training_session_id uuid not null references public.training_sessions (id) on delete cascade,
@@ -304,8 +329,21 @@ create policy "Training sessions are visible to everyone"
 
 drop policy if exists "Admins can manage training sessions" on public.training_sessions;
 drop policy if exists "Staff can manage training sessions" on public.training_sessions;
-create policy "Staff can manage training sessions"
-  on public.training_sessions for all
+drop policy if exists "Staff can create training sessions" on public.training_sessions;
+create policy "Staff can create training sessions"
+  on public.training_sessions for insert
+  to authenticated
+  with check (
+    exists (
+      select 1 from public.profiles
+      where id = (select auth.uid()) and role in ('admin', 'coach')
+    )
+    and (drill_sheet_url is not null or drill_sheet_path is not null)
+  );
+
+drop policy if exists "Staff can update training sessions" on public.training_sessions;
+create policy "Staff can update training sessions"
+  on public.training_sessions for update
   to authenticated
   using (
     exists (
@@ -314,6 +352,17 @@ create policy "Staff can manage training sessions"
     )
   )
   with check (
+    exists (
+      select 1 from public.profiles
+      where id = (select auth.uid()) and role in ('admin', 'coach')
+    )
+  );
+
+drop policy if exists "Staff can delete training sessions" on public.training_sessions;
+create policy "Staff can delete training sessions"
+  on public.training_sessions for delete
+  to authenticated
+  using (
     exists (
       select 1 from public.profiles
       where id = (select auth.uid()) and role in ('admin', 'coach')
@@ -422,6 +471,23 @@ set public = false,
     file_size_limit = excluded.file_size_limit,
     allowed_mime_types = excluded.allowed_mime_types;
 
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values (
+  'training-schedules',
+  'training-schedules',
+  false,
+  10485760,
+  array[
+    'text/csv',
+    'application/vnd.ms-excel',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  ]
+)
+on conflict (id) do update
+set public = false,
+    file_size_limit = excluded.file_size_limit,
+    allowed_mime_types = excluded.allowed_mime_types;
+
 drop policy if exists "Signed-in users can view team sheet files" on storage.objects;
 create policy "Signed-in users can view team sheet files"
   on storage.objects for select
@@ -467,6 +533,46 @@ create policy "Staff can delete team sheet files"
     and exists (
       select 1 from public.profiles
       where id = (select auth.uid()) and role in ('admin', 'coach')
+    )
+  );
+
+drop policy if exists "Signed-in users can view training schedule files" on storage.objects;
+create policy "Signed-in users can view training schedule files"
+  on storage.objects for select
+  to authenticated
+  using (
+    bucket_id = 'training-schedules'
+    and exists (
+      select 1 from public.profiles
+      where profiles.id = (select auth.uid())
+    )
+    and exists (
+      select 1 from public.training_sessions
+      where training_sessions.drill_sheet_path = storage.objects.name
+    )
+  );
+
+drop policy if exists "Staff can upload training schedule files" on storage.objects;
+create policy "Staff can upload training schedule files"
+  on storage.objects for insert
+  to authenticated
+  with check (
+    bucket_id = 'training-schedules'
+    and exists (
+      select 1 from public.profiles
+      where profiles.id = (select auth.uid()) and role in ('admin', 'coach')
+    )
+  );
+
+drop policy if exists "Staff can delete training schedule files" on storage.objects;
+create policy "Staff can delete training schedule files"
+  on storage.objects for delete
+  to authenticated
+  using (
+    bucket_id = 'training-schedules'
+    and exists (
+      select 1 from public.profiles
+      where profiles.id = (select auth.uid()) and role in ('admin', 'coach')
     )
   );
 
