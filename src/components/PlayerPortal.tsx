@@ -20,7 +20,6 @@ import type { ReboundData, ReboundFixture } from '../utils/reboundTypes';
 interface PlayerProfile {
   id: string;
   full_name: string;
-  team_name: string;
   resource_spreadsheet_url: string | null;
 }
 
@@ -87,13 +86,13 @@ export function PlayerPortal() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
-  const [teamName, setTeamName] = useState('');
+  const [teamNames, setTeamNames] = useState<string[]>([]);
   const [teams, setTeams] = useState<Team[]>([]);
   const [profile, setProfile] = useState<PlayerProfile | null>(null);
-  const [team, setTeam] = useState<Team | null>(null);
+  const [playerTeams, setPlayerTeams] = useState<Team[]>([]);
   const [feedback, setFeedback] = useState<FeedbackItem[]>([]);
   const [teamFixtures, setTeamFixtures] = useState<ReboundFixture[]>([]);
-  const [teamPlaylistId, setTeamPlaylistId] = useState<string | null>(null);
+  const [teamPlaylistIds, setTeamPlaylistIds] = useState<Record<string, string | null>>({});
   const [authMessage, setAuthMessage] = useState('');
   const [authError, setAuthError] = useState('');
   const [dataError, setDataError] = useState('');
@@ -112,7 +111,7 @@ export function PlayerPortal() {
         setSession(currentSession);
         if (!currentSession) {
           setProfile(null);
-          setTeam(null);
+          setPlayerTeams([]);
           setFeedback([]);
         }
       }
@@ -158,7 +157,6 @@ export function PlayerPortal() {
         }
         const availableTeams = data ?? [];
         setTeams(availableTeams);
-        setTeamName(availableTeams[0]?.team_name ?? '');
       } catch (error: unknown) {
         if (!active) return;
         setAuthError(
@@ -186,7 +184,7 @@ export function PlayerPortal() {
       try {
         const { data: player, error: profileError } = await client
           .from('profiles')
-          .select('id, full_name, team_name, resource_spreadsheet_url')
+          .select('id, full_name, resource_spreadsheet_url')
           .eq('id', session.user.id)
           .single();
 
@@ -196,12 +194,12 @@ export function PlayerPortal() {
           return;
         }
 
-        const [teamResult, feedbackResult] = await Promise.all([
+        const [membershipResult, feedbackResult] = await Promise.all([
           client
-            .from('teams')
-            .select('team_name, division, youtube_playlist_id')
-            .eq('team_name', player.team_name)
-            .maybeSingle(),
+            .from('player_teams')
+            .select('team_name')
+            .eq('player_id', session.user.id)
+            .order('team_name'),
           client
             .from('coach_feedback')
             .select('id, session_date, coach_name, notes')
@@ -209,13 +207,28 @@ export function PlayerPortal() {
             .order('session_date', { ascending: false }),
         ]);
 
+        if (membershipResult.error) throw new Error(membershipResult.error.message);
+        const assignedTeamNames = (membershipResult.data ?? []).map(
+          (membership) => membership.team_name
+        );
+        if (!assignedTeamNames.length) {
+          throw new Error('No teams are assigned to your account. Ask an administrator to add your teams.');
+        }
+
+        const { data: assignedTeams, error: teamsError } = await client
+          .from('teams')
+          .select('team_name, division, youtube_playlist_id')
+          .in('team_name', assignedTeamNames)
+          .order('team_name');
+        if (teamsError) throw new Error(teamsError.message);
+
         if (!active) return;
 
         setProfile(player);
-        setTeam(teamResult.data);
+        setPlayerTeams(assignedTeams ?? []);
         setFeedback(feedbackResult.data ?? []);
 
-        const errors = [teamResult.error, feedbackResult.error]
+        const errors = [feedbackResult.error]
           .filter((error) => error !== null)
           .map((error) => error.message);
 
@@ -228,12 +241,12 @@ export function PlayerPortal() {
         if (!active) return;
 
         if (fixturesResult.status === 'fulfilled') {
-          const teamKey = normalizeTeamName(player.team_name);
+          const teamKeys = new Set(assignedTeamNames.map(normalizeTeamName));
           setTeamFixtures(
             fixturesResult.value.fixtures.filter(
               (fixture) =>
-                normalizeTeamName(fixture.homeTeam) === teamKey ||
-                normalizeTeamName(fixture.awayTeam) === teamKey
+                teamKeys.has(normalizeTeamName(fixture.homeTeam)) ||
+                teamKeys.has(normalizeTeamName(fixture.awayTeam))
             )
           );
         } else {
@@ -244,18 +257,32 @@ export function PlayerPortal() {
         }
 
         if (playlistsResult.status === 'fulfilled') {
-          const teamKey = normalizeTeamName(player.team_name);
-          const playlist = playlistsResult.value.playlists.find((item) =>
-            normalizeTeamName(item.title).includes(teamKey)
-          );
-          setTeamPlaylistId(
-            playlist?.playlistId ?? teamResult.data?.youtube_playlist_id ?? null
+          setTeamPlaylistIds(
+            Object.fromEntries(
+              (assignedTeams ?? []).map((assignedTeam) => {
+                const teamKey = normalizeTeamName(assignedTeam.team_name);
+                const playlist = playlistsResult.value.playlists.find((item) =>
+                  normalizeTeamName(item.title).includes(teamKey)
+                );
+                return [
+                  assignedTeam.team_name,
+                  playlist?.playlistId ?? assignedTeam.youtube_playlist_id,
+                ];
+              })
+            )
           );
         } else {
           errors.push(
             `Could not load team playlists: ${playlistsResult.reason instanceof Error ? playlistsResult.reason.message : 'request failed.'}`
           );
-          setTeamPlaylistId(teamResult.data?.youtube_playlist_id ?? null);
+          setTeamPlaylistIds(
+            Object.fromEntries(
+              (assignedTeams ?? []).map((assignedTeam) => [
+                assignedTeam.team_name,
+                assignedTeam.youtube_playlist_id,
+              ])
+            )
+          );
         }
 
         setDataError(errors.join(' '));
@@ -292,7 +319,8 @@ export function PlayerPortal() {
           options: {
             data: {
               full_name: fullName.trim(),
-              team_name: teamName,
+              team_name: teamNames[0],
+              team_names: teamNames,
             },
           },
         });
@@ -329,8 +357,6 @@ export function PlayerPortal() {
   };
 
   const resourceUrl = getSecureUrl(profile?.resource_spreadsheet_url);
-  const playlistId =
-    teamPlaylistId?.trim() || team?.youtube_playlist_id?.trim() || null;
 
   return (
     <main className="min-h-screen bg-[#f7f7f4] text-slate-950">
@@ -402,28 +428,36 @@ export function PlayerPortal() {
                         className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3 font-normal outline-none transition placeholder:text-slate-400 focus:border-amber-500 focus:ring-4 focus:ring-amber-100"
                       />
                     </label>
-                    <label className="block text-sm font-semibold text-slate-700">
-                      Team
-                      <select
-                        value={teamName}
-                        onChange={(event) => setTeamName(event.target.value)}
-                        required
-                        disabled={!teams.length}
-                        className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3 font-normal outline-none transition focus:border-amber-500 focus:ring-4 focus:ring-amber-100 disabled:bg-slate-50"
-                      >
-                        {teams.length === 0 && (
-                          <option value="">No teams available</option>
-                        )}
+                    <fieldset disabled={!teams.length} className="space-y-2">
+                      <legend className="text-sm font-semibold text-slate-700">
+                        Teams (select all that apply)
+                      </legend>
+                      <div className="max-h-52 space-y-2 overflow-y-auto rounded-xl border border-slate-200 bg-white p-3">
                         {teams.map((availableTeam) => (
-                          <option
+                          <label
                             key={availableTeam.team_name}
-                            value={availableTeam.team_name}
+                            className="flex items-center gap-2 text-sm font-medium text-slate-700"
                           >
+                            <input
+                              type="checkbox"
+                              checked={teamNames.includes(availableTeam.team_name)}
+                              onChange={() =>
+                                setTeamNames((current) =>
+                                  current.includes(availableTeam.team_name)
+                                    ? current.filter((name) => name !== availableTeam.team_name)
+                                    : [...current, availableTeam.team_name]
+                                )
+                              }
+                              className="size-4 rounded border-slate-300 accent-amber-600"
+                            />
                             {availableTeam.team_name} · {availableTeam.division}
-                          </option>
+                          </label>
                         ))}
-                      </select>
-                    </label>
+                        {!teams.length && (
+                          <p className="text-sm text-slate-500">No teams are available.</p>
+                        )}
+                      </div>
+                    </fieldset>
                   </>
                 )}
                 <label className="block text-sm font-semibold text-slate-700">
@@ -471,7 +505,11 @@ export function PlayerPortal() {
 
                 <button
                   type="submit"
-                  disabled={!supabase || isSubmitting || (isSignUp && !teams.length)}
+                  disabled={
+                    !supabase ||
+                    isSubmitting ||
+                    (isSignUp && (!teams.length || !teamNames.length))
+                  }
                   className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-950 px-4 py-3.5 text-sm font-bold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {isSubmitting
@@ -515,7 +553,9 @@ export function PlayerPortal() {
                 </h1>
                 <p className="mt-2 text-slate-600">
                   {profile
-                    ? `${profile.team_name}${team ? ` · ${team.division}` : ''}`
+                    ? playerTeams
+                        .map((assignedTeam) => `${assignedTeam.team_name} · ${assignedTeam.division}`)
+                        .join(' / ')
                     : 'Loading your team information…'}
                 </p>
               </div>
@@ -602,9 +642,11 @@ export function PlayerPortal() {
                     {teamFixtures.length ? (
                       <div className="mt-3 space-y-2">
                         {teamFixtures.map((fixture, index) => {
-                          const isHome =
-                            normalizeTeamName(fixture.homeTeam) ===
-                            normalizeTeamName(profile.team_name);
+                          const isHome = playerTeams.some(
+                            (assignedTeam) =>
+                              normalizeTeamName(fixture.homeTeam) ===
+                              normalizeTeamName(assignedTeam.team_name)
+                          );
                           return (
                             <article
                               key={`${fixture.round}-${fixture.time}-${index}`}
@@ -650,30 +692,39 @@ export function PlayerPortal() {
                     <div>
                       <h2 className="font-extrabold">Team match recordings</h2>
                       <p className="text-sm text-slate-500">
-                        {profile.team_name} playlist
+                        Playlists for your assigned teams
                       </p>
                     </div>
                   </div>
-                  {playlistId ? (
-                    <iframe
-                      src={`https://www.youtube-nocookie.com/embed/videoseries?list=${encodeURIComponent(playlistId)}`}
-                      title={`${profile.team_name} recorded games`}
-                      className="mt-5 aspect-video w-full rounded-xl bg-slate-100"
-                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                      referrerPolicy="strict-origin-when-cross-origin"
-                      allowFullScreen
-                    />
-                  ) : (
-                    <p className="mt-5 rounded-xl bg-slate-50 px-4 py-5 text-sm text-slate-500">
-                      No public playlist matching your team is available on the
-                      Spartans channel yet.
-                    </p>
-                  )}
-                  {team && (
-                    <p className="mt-3 text-xs font-medium text-slate-500">
-                      {team.division}
-                    </p>
-                  )}
+                  <div className="mt-5 grid gap-5">
+                    {playerTeams.map((assignedTeam) => {
+                      const playlistId = teamPlaylistIds[assignedTeam.team_name]?.trim();
+                      return (
+                        <div key={assignedTeam.team_name}>
+                          <h3 className="font-bold">
+                            {assignedTeam.team_name}
+                            <span className="ml-2 text-sm font-medium text-slate-500">
+                              {assignedTeam.division}
+                            </span>
+                          </h3>
+                          {playlistId ? (
+                            <iframe
+                              src={`https://www.youtube-nocookie.com/embed/videoseries?list=${encodeURIComponent(playlistId)}`}
+                              title={`${assignedTeam.team_name} recorded games`}
+                              className="mt-3 aspect-video w-full rounded-xl bg-slate-100"
+                              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                              referrerPolicy="strict-origin-when-cross-origin"
+                              allowFullScreen
+                            />
+                          ) : (
+                            <p className="mt-2 rounded-xl bg-slate-50 px-4 py-4 text-sm text-slate-500">
+                              No public playlist matching this team is available on the Spartans channel yet.
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
                 </section>
 
                 <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:col-span-2 sm:p-7">

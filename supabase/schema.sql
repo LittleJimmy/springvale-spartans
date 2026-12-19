@@ -45,17 +45,41 @@ create unique index if not exists profiles_single_admin_idx
   on public.profiles (role)
   where role = 'admin';
 
-create or replace view public.staff_player_directory
+create table if not exists public.player_teams (
+  player_id uuid not null references public.profiles (id) on delete cascade,
+  team_name text not null references public.teams (team_name) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (player_id, team_name)
+);
+
+insert into public.player_teams (player_id, team_name)
+select id, team_name
+from public.profiles
+where team_name is not null
+on conflict (player_id, team_name) do nothing;
+
+drop view if exists public.staff_player_directory;
+create view public.staff_player_directory
 with (security_barrier = true)
 as
-select id, full_name, team_name, role
-from public.profiles
+select
+  profile.id,
+  profile.full_name,
+  coalesce(
+    array_agg(player_teams.team_name order by player_teams.team_name)
+      filter (where player_teams.team_name is not null),
+    array[]::text[]
+  ) as team_names,
+  profile.role
+from public.profiles profile
+left join public.player_teams on player_teams.player_id = profile.id
 where exists (
   select 1
   from public.profiles actor
   where actor.id = (select auth.uid())
     and actor.role in ('admin', 'coach')
-);
+)
+group by profile.id, profile.full_name, profile.role;
 
 grant select on public.staff_player_directory to authenticated;
 
@@ -90,6 +114,65 @@ $$;
 
 revoke all on function public.set_player_role(uuid, text) from public, anon;
 grant execute on function public.set_player_role(uuid, text) to authenticated;
+
+create or replace function public.set_player_teams(
+  target_user_id uuid,
+  assigned_team_names text[]
+)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if not exists (
+    select 1
+    from public.profiles
+    where id = (select auth.uid()) and role = 'admin'
+  ) then
+    raise exception 'Only the administrator can change team assignments.';
+  end if;
+
+  if not exists (
+    select 1
+    from public.profiles
+    where id = target_user_id and role in ('player', 'coach')
+  ) then
+    raise exception 'The account was not found or cannot be changed.';
+  end if;
+
+  if coalesce(cardinality(assigned_team_names), 0) = 0
+    or exists (
+      select 1
+      from unnest(assigned_team_names) assigned(team_name)
+      where nullif(btrim(assigned.team_name), '') is null
+        or not exists (
+          select 1 from public.teams
+          where teams.team_name = btrim(assigned.team_name)
+        )
+    )
+  then
+    raise exception 'Choose at least one valid team.';
+  end if;
+
+  delete from public.player_teams
+  where player_id = target_user_id;
+
+  insert into public.player_teams (player_id, team_name)
+  select target_user_id, assigned.team_name
+  from (
+    select distinct btrim(submitted.team_name) as team_name
+    from unnest(assigned_team_names) as submitted(team_name)
+  ) assigned;
+
+  update public.profiles
+  set team_name = btrim(assigned_team_names[1])
+  where id = target_user_id;
+end;
+$$;
+
+revoke all on function public.set_player_teams(uuid, text[]) from public, anon;
+grant execute on function public.set_player_teams(uuid, text[]) to authenticated;
 
 create table if not exists public.coach_feedback (
   id uuid primary key default gen_random_uuid(),
@@ -144,6 +227,7 @@ create table if not exists public.team_sheets (
 
 alter table public.teams enable row level security;
 alter table public.profiles enable row level security;
+alter table public.player_teams enable row level security;
 alter table public.coach_feedback enable row level security;
 alter table public.club_announcements enable row level security;
 alter table public.training_sessions enable row level security;
@@ -160,6 +244,12 @@ create policy "Players can view their own profile"
   on public.profiles for select
   to authenticated
   using ((select auth.uid()) = id);
+
+drop policy if exists "Players can view their own team assignments" on public.player_teams;
+create policy "Players can view their own team assignments"
+  on public.player_teams for select
+  to authenticated
+  using ((select auth.uid()) = player_id);
 
 drop policy if exists "Players can view their own feedback" on public.coach_feedback;
 create policy "Players can view their own feedback"
@@ -261,7 +351,14 @@ create policy "Signed-in users can view team sheets"
     exists (
       select 1 from public.profiles
       where id = (select auth.uid())
-        and (role in ('admin', 'coach') or team_name = team_sheets.team_name)
+        and (
+          role in ('admin', 'coach')
+          or exists (
+            select 1 from public.player_teams
+            where player_teams.player_id = profiles.id
+              and player_teams.team_name = team_sheets.team_name
+          )
+        )
     )
   );
 
@@ -284,7 +381,7 @@ create policy "Staff can manage team sheets"
   );
 
 grant select on public.teams to anon, authenticated;
-grant select on public.profiles, public.coach_feedback to authenticated;
+grant select on public.profiles, public.player_teams, public.coach_feedback to authenticated;
 grant insert, update, delete on public.coach_feedback to authenticated;
 grant select on public.club_announcements, public.training_sessions, public.training_drills
   to anon, authenticated;
@@ -338,7 +435,11 @@ create policy "Signed-in users can view team sheet files"
       where team_sheets.file_path = storage.objects.name
         and (
           profiles.role in ('admin', 'coach')
-          or profiles.team_name = team_sheets.team_name
+          or exists (
+            select 1 from public.player_teams
+            where player_teams.player_id = profiles.id
+              and player_teams.team_name = team_sheets.team_name
+          )
         )
     )
   );
@@ -375,13 +476,45 @@ language plpgsql
 security definer
 set search_path = ''
 as $$
+declare
+  team_values jsonb;
+  assigned_team_names text[];
 begin
+  team_values := case
+    when jsonb_typeof(new.raw_user_meta_data -> 'team_names') = 'array'
+      then new.raw_user_meta_data -> 'team_names'
+    else jsonb_build_array(new.raw_user_meta_data ->> 'team_name')
+  end;
+
+  select coalesce(array_agg(distinct btrim(value) order by btrim(value)), array[]::text[])
+  into assigned_team_names
+  from jsonb_array_elements_text(team_values) as submitted(value)
+  where nullif(btrim(value), '') is not null;
+
+  if cardinality(assigned_team_names) = 0
+    or exists (
+      select 1
+      from unnest(assigned_team_names) assigned(team_name)
+      where not exists (
+        select 1 from public.teams
+        where teams.team_name = assigned.team_name
+      )
+    )
+  then
+    raise exception 'Choose at least one valid team.';
+  end if;
+
   insert into public.profiles (id, full_name, team_name)
   values (
     new.id,
     coalesce(nullif(trim(new.raw_user_meta_data ->> 'full_name'), ''), 'Player'),
-    coalesce(new.raw_user_meta_data ->> 'team_name', '')
+    assigned_team_names[1]
   );
+
+  insert into public.player_teams (player_id, team_name)
+  select new.id, assigned.team_name
+  from unnest(assigned_team_names) as assigned(team_name);
+
   return new;
 end;
 $$;

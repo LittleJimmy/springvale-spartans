@@ -20,7 +20,7 @@ interface ScheduleGeneratorProps {
 
 interface DirectoryEntry {
   full_name: string;
-  team_name: string;
+  team_names: string[];
 }
 
 function normalizeColumn(value: string) {
@@ -110,17 +110,19 @@ export const ScheduleGenerator = ({
 
         const { data, error } = await supabase
           .from('staff_player_directory')
-          .select('full_name, team_name')
+          .select('full_name, team_names')
           .eq('role', 'player')
           .order('full_name');
         if (error) throw new Error(error.message);
         if (active) {
           setRosters(
-            (data ?? []).map((player: DirectoryEntry) => ({
-              player: player.full_name,
-              team: player.team_name,
-              role: '',
-            }))
+            (data ?? []).flatMap((player: DirectoryEntry) =>
+              player.team_names.map((team) => ({
+                player: player.full_name,
+                team,
+                role: '',
+              }))
+            )
           );
         }
       } catch (error: unknown) {
@@ -408,7 +410,7 @@ export const ScheduleGenerator = ({
 
       {accountRole === 'coach' && !rosters.length && (
         <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">
-          Player itineraries are based on player accounts and their assigned team.
+          Player itineraries are based on player accounts and their assigned teams.
         </p>
       )}
 

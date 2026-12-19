@@ -64,7 +64,7 @@ interface TeamOption {
 interface DirectoryPlayer {
   id: string;
   full_name: string;
-  team_name: string;
+  team_names: string[];
   role: AccountRole;
 }
 
@@ -265,7 +265,7 @@ export function ClubBoard() {
       if (session && (role === 'admin' || role === 'coach')) {
         const { data, error } = await client
           .from('staff_player_directory')
-          .select('id, full_name, team_name, role')
+          .select('id, full_name, team_names, role')
           .order('full_name');
         if (error) throw new Error(error.message);
         setDirectory(data ?? []);
@@ -511,6 +511,39 @@ export function ClubBoard() {
       );
     } catch (error: unknown) {
       setActionError(messageFromError(error, 'Unable to change this account role.'));
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const changeAccountTeams = async (
+    event: FormEvent<HTMLFormElement>,
+    player: DirectoryPlayer
+  ) => {
+    event.preventDefault();
+    if (!supabase || role !== 'admin') return;
+
+    const assignedTeamNames = new FormData(event.currentTarget)
+      .getAll('team_names')
+      .map(String);
+    if (!assignedTeamNames.length) {
+      setActionError('Choose at least one team for this account.');
+      return;
+    }
+
+    setActionError('');
+    setSuccessMessage('');
+    setIsSubmitting(true);
+    try {
+      const { error } = await supabase.rpc('set_player_teams', {
+        target_user_id: player.id,
+        assigned_team_names: assignedTeamNames,
+      });
+      if (error) throw new Error(error.message);
+      await loadClubData();
+      setSuccessMessage(`${player.full_name}'s team assignments were updated.`);
+    } catch (error: unknown) {
+      setActionError(messageFromError(error, 'Unable to update team assignments.'));
     } finally {
       setIsSubmitting(false);
     }
@@ -855,7 +888,7 @@ export function ClubBoard() {
                   .filter((player) => player.role === 'player')
                   .map((player) => (
                     <option key={player.id} value={player.id}>
-                      {player.full_name} · {player.team_name}
+                      {player.full_name} · {player.team_names.join(', ')}
                     </option>
                   ))}
               </select>
@@ -904,7 +937,7 @@ export function ClubBoard() {
                       <p className="text-sm font-semibold text-slate-800">
                         {player.full_name}
                         <span className="ml-2 font-normal text-slate-500">
-                          {player.team_name} · {player.role}
+                          {player.team_names.join(', ') || 'No teams'} · {player.role}
                         </span>
                       </p>
                       <button
@@ -915,6 +948,43 @@ export function ClubBoard() {
                       >
                         {player.role === 'player' ? 'Promote to coach' : 'Make player'}
                       </button>
+                      <details
+                        key={`${player.id}-${player.team_names.join('|')}`}
+                        className="basis-full rounded-lg border border-slate-200 bg-slate-50 p-3"
+                      >
+                        <summary className="cursor-pointer text-sm font-bold text-slate-700">
+                          Assign teams
+                        </summary>
+                        <form
+                          onSubmit={(event) => void changeAccountTeams(event, player)}
+                          className="mt-3 space-y-3"
+                        >
+                          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                            {teams.map((team) => (
+                              <label
+                                key={team.team_name}
+                                className="flex items-center gap-2 text-sm text-slate-700"
+                              >
+                                <input
+                                  type="checkbox"
+                                  name="team_names"
+                                  value={team.team_name}
+                                  defaultChecked={player.team_names.includes(team.team_name)}
+                                  className="size-4 rounded border-slate-300 accent-amber-600"
+                                />
+                                {team.team_name}
+                              </label>
+                            ))}
+                          </div>
+                          <button
+                            type="submit"
+                            disabled={isSubmitting}
+                            className="rounded-lg bg-slate-950 px-3 py-2 text-sm font-bold text-white disabled:opacity-50"
+                          >
+                            Save team assignments
+                          </button>
+                        </form>
+                      </details>
                     </div>
                   ))}
                 {directory.filter((player) => player.role !== 'admin').length === 0 && (

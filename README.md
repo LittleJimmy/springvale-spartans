@@ -3,19 +3,23 @@ This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-
 ## Club portal setup
 
 The club portal uses Supabase Auth and row-level security for three account
-roles: player, coach, and administrator. Players can view club posts, training
-plans, their team's fixtures and playlist, and (when signed in) their team's
-team sheets. Coaches and the administrator can publish club updates, manage
-training and drills, upload team sheets, and add player feedback. Only the
-administrator can promote players to coaches or change coaches back to players.
+roles: player, coach, and administrator. Players can belong to multiple teams,
+such as a mixed team and a men's or women's team. They can view club posts,
+training plans, fixtures and playlists for each assigned team, and (when signed
+in) those teams' sheets. Coaches and the administrator can publish club updates,
+manage training and drills, upload team sheets, and add player feedback. Only
+the administrator can promote players to coaches, change coaches back to players,
+or update account team assignments.
 
 1. Copy `.env.example` to `.env.local` and set
    `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` from your
    Supabase project. These are public client credentials; never put a
    service-role key in a `NEXT_PUBLIC_` variable.
 2. Run [`supabase/schema.sql`](./supabase/schema.sql) in the Supabase SQL Editor.
-   This creates the tables, private team-sheet storage bucket, player-profile
-   signup trigger, role-management function, and row-level security policies.
+   This creates the tables, private team-sheet storage bucket, player/team
+   membership records, signup trigger, role and team-management functions, and
+   row-level security policies. Existing players' current team assignments are
+   migrated automatically.
 3. Create the first admin as a normal account, then promote that account from
    the Supabase SQL Editor. Replace the email with the account's email:
 
@@ -29,8 +33,9 @@ administrator can promote players to coaches or change coaches back to players.
 
    The database enforces a single administrator. All public sign-ups receive
    the `player` role; the administrator can promote/demote player and coach
-   accounts from the Club Hub. Do not grant users access to update their own
-   profile role.
+   accounts from the Club Hub and assign each account to one or more teams. New
+   players choose all their teams during sign-up. Do not grant users access to
+   update their own profile role or team assignments.
 4. Set each player's `resource_spreadsheet_url` in `profiles` as needed. The
    Rebound season calendar and fixture results are fetched from
    `reboundvictoria.com.au`; team playlists are matched by team name from the
