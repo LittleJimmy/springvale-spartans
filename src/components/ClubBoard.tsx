@@ -124,6 +124,7 @@ function messageFromError(error: unknown, fallback: string) {
 
 export function ClubBoard({ mode = 'hub', onRoleChange }: ClubBoardProps) {
   const [session, setSession] = useState<Session | null>(null);
+  const [isAuthReady, setIsAuthReady] = useState(false);
   const [accountProfile, setAccountProfile] = useState<{
     userId: string;
     role: AccountRole | null;
@@ -168,10 +169,12 @@ export function ClubBoard({ mode = 'hub', onRoleChange }: ClubBoardProps) {
   const role = activeProfile?.role ?? null;
   const adminName = activeProfile?.fullName ?? 'Club Admin';
   const isCheckingRole = Boolean(session && !activeProfile);
+  const isRoleReady = isAuthReady && (!session || !isCheckingRole);
 
   useEffect(() => {
+    if (!isRoleReady) return;
     onRoleChange?.(role);
-  }, [onRoleChange, role]);
+  }, [isRoleReady, onRoleChange, role]);
 
   useEffect(() => {
     if (!supabase) return;
@@ -179,7 +182,10 @@ export function ClubBoard({ mode = 'hub', onRoleChange }: ClubBoardProps) {
     let active = true;
     const client = supabase;
     const { data: authListener } = client.auth.onAuthStateChange(
-      (_event, currentSession) => setSession(currentSession)
+      (_event, currentSession) => {
+        setSession(currentSession);
+        setIsAuthReady(true);
+      }
     );
 
     client.auth
@@ -188,10 +194,12 @@ export function ClubBoard({ mode = 'hub', onRoleChange }: ClubBoardProps) {
         if (!active) return;
         if (error) setAuthError(error.message);
         setSession(data.session);
+        setIsAuthReady(true);
       })
       .catch((error: unknown) => {
         if (active) {
           setAuthError(messageFromError(error, 'Unable to check your session.'));
+          setIsAuthReady(true);
         }
       });
 
