@@ -424,8 +424,8 @@ export function PlayerPortal({ onAccountChange }: PlayerPortalProps) {
               </h2>
               <p className="mt-1 text-sm text-slate-500">
                 {isSignUp
-                  ? 'Create your player account to get started.'
-                  : 'Sign in to open your player hub.'}
+                  ? 'Create a player account to get started.'
+                  : 'Sign in to open your club account.'}
               </p>
 
               {!supabase && (
@@ -433,7 +433,7 @@ export function PlayerPortal({ onAccountChange }: PlayerPortalProps) {
                   role="status"
                   className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm leading-6 text-amber-950"
                 >
-                  Player sign-in is not configured yet. Add the Supabase
+                  Account sign-in is not configured yet. Add the Supabase
                   environment variables and run the setup instructions in the
                   README.
                 </div>

@@ -201,15 +201,15 @@ export default function Home() {
                 </h1>
                 <p className="mt-4 max-w-xl leading-7 text-slate-300">
                   Club updates, training times, and match highlights — all in one
-                  place. Players can sign in for their personal game schedule and
-                  team resources.
+                  place. Sign in to access your club account and role-specific
+                  resources.
                 </p>
                 <button
                   type="button"
                   onClick={() => setActiveTab('portal')}
                   className="mt-7 inline-flex items-center gap-2 rounded-xl bg-amber-400 px-5 py-3 text-sm font-extrabold text-slate-950 transition hover:bg-amber-300"
                 >
-                  Open player portal
+                  Sign in / open portal
                   <ArrowRight size={17} />
                 </button>
               </div>

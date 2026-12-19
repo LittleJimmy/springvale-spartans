@@ -8,7 +8,6 @@ import {
   CalendarDays,
   CalendarPlus,
   FileText,
-  LogIn,
   MessageSquareText,
   Shield,
   Upload,
@@ -119,9 +118,6 @@ export function ClubBoard({ mode = 'hub', onAccountChange }: ClubBoardProps) {
     fullName: string;
     teamNames: string[];
   } | null>(null);
-  const [showSignIn, setShowSignIn] = useState(false);
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
   const [authError, setAuthError] = useState('');
   const [announcements, setAnnouncements] = useState<Announcement[]>(() =>
     supabase
@@ -367,27 +363,6 @@ export function ClubBoard({ mode = 'hub', onAccountChange }: ClubBoardProps) {
   useEffect(() => {
     void Promise.resolve().then(loadClubData);
   }, [loadClubData]);
-
-  const handleSignIn = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!supabase) return;
-
-    setAuthError('');
-    setIsSubmitting(true);
-    try {
-      const { error } = await supabase.auth.signInWithPassword({
-        email: email.trim(),
-        password,
-      });
-      if (error) throw new Error(error.message);
-      setPassword('');
-      setShowSignIn(false);
-    } catch (error: unknown) {
-      setAuthError(messageFromError(error, 'Unable to sign in.'));
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
 
   const runStaffAction = async (
     event: FormEvent<HTMLFormElement>,
@@ -642,114 +617,34 @@ export function ClubBoard({ mode = 'hub', onAccountChange }: ClubBoardProps) {
 
   return (
     <div className="space-y-6">
-      <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:px-7">
-        <div className="flex items-center gap-3">
+      {mode !== 'hub' && (
+        <section className="flex flex-wrap items-center gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:px-7">
           <span className="flex size-11 items-center justify-center rounded-xl bg-amber-100 text-amber-800">
-            {isAdmin && mode !== 'hub' ? <Shield size={21} /> : <BadgeCheck size={21} />}
+            {isAdmin ? <Shield size={21} /> : <BadgeCheck size={21} />}
           </span>
           <div>
             <p className="font-extrabold">
-              {mode === 'hub'
-                ? 'Club updates'
-                : mode === 'admin'
-                  ? 'Admin workspace'
-                  : isAdmin
-                    ? 'Coaches workspace'
-                    : 'Coach workspace'}
+              {mode === 'admin'
+                ? 'Admin workspace'
+                : isAdmin
+                  ? 'Coaches workspace'
+                  : 'Coach workspace'}
             </p>
             <p className="text-sm text-slate-500">
-              {mode === 'hub'
-                ? 'Announcements, training plans, and round team sheets'
-                : mode === 'admin'
-                  ? 'Manage account roles and team assignments'
-                  : 'Publish updates and manage training and team sheets'}
+              {mode === 'admin'
+                ? 'Manage account roles and team assignments'
+                : 'Publish updates and manage training and team sheets'}
             </p>
           </div>
-        </div>
-        {session ? (
-          <div className="flex flex-wrap items-center gap-3">
-            {role === 'player' && (
-              <span className="rounded-full bg-slate-100 px-3 py-1.5 text-xs font-bold text-slate-600">
-                Player · view only
-              </span>
-            )}
-            {role === null && !isCheckingRole && (
-              <span role="alert" className="text-sm font-medium text-rose-700">
-                This account has no player, coach, or admin profile.
-              </span>
-            )}
-          </div>
-        ) : (
-          <button
-            type="button"
-            onClick={() => {
-              setShowSignIn(!showSignIn);
-              setAuthError('');
-            }}
-            className="inline-flex items-center gap-2 rounded-lg bg-slate-950 px-4 py-2.5 text-sm font-bold text-white hover:bg-slate-800"
-          >
-            <LogIn size={16} />
-            Staff sign in
-          </button>
-        )}
-      </section>
-
-      {!session && showSignIn && (
-        <section className="rounded-2xl border border-amber-200 bg-amber-50/70 p-5 sm:p-6">
-          <div className="grid gap-5 md:grid-cols-[1fr_auto] md:items-end">
-            <div>
-              <h2 className="font-extrabold">Staff sign in</h2>
-              <p className="mt-1 text-sm leading-6 text-slate-600">
-                Player accounts can view club information. Coaches and the
-                administrator can sign in to publish and manage it.
-              </p>
-            </div>
-            <form onSubmit={handleSignIn} className="grid gap-3 sm:grid-cols-2">
-              <label className="text-sm font-semibold text-slate-700">
-                Email
-                <input
-                  type="email"
-                  autoComplete="email"
-                  value={email}
-                  onChange={(event) => setEmail(event.target.value)}
-                  required
-                  className="mt-1 block w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 font-normal"
-                />
-              </label>
-              <label className="text-sm font-semibold text-slate-700">
-                Password
-                <input
-                  type="password"
-                  autoComplete="current-password"
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  required
-                  className="mt-1 block w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 font-normal"
-                />
-              </label>
-              <button
-                type="submit"
-                disabled={!supabase || isSubmitting}
-                className="rounded-lg bg-slate-950 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50 sm:col-span-2"
-              >
-                {isSubmitting ? 'Signing in…' : 'Sign in'}
-              </button>
-            </form>
-          </div>
-          {!supabase && (
-            <p role="status" className="mt-3 text-sm text-amber-950">
-              Add the Supabase environment variables to enable account access.
-            </p>
-          )}
-          {authError && (
-            <p role="alert" className="mt-3 text-sm font-medium text-rose-700">
-              {authError}
-            </p>
-          )}
         </section>
       )}
 
-      {session && authError && (
+      {session && role === null && !isCheckingRole && (
+        <p role="alert" className="rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-800">
+          This account has no player, coach, or admin profile.
+        </p>
+      )}
+      {authError && (
         <p role="alert" className="rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-800">
           {authError}
         </p>
