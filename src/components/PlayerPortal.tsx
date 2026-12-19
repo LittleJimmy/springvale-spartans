@@ -10,11 +10,12 @@ import {
   CircleUserRound,
   ClipboardList,
   LockKeyhole,
-  LogOut,
   Play,
   ShieldCheck,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { isAccountRole } from '../utils/account';
+import type { AccountSummary } from '../utils/account';
 import type { ReboundData, ReboundFixture } from '../utils/reboundTypes';
 
 interface PlayerProfile {
@@ -45,10 +46,8 @@ interface ApiResponse {
   error?: string;
 }
 
-type AccountRole = 'admin' | 'coach' | 'player';
-
 interface PlayerPortalProps {
-  onRoleChange?: (role: AccountRole | null) => void;
+  onAccountChange?: (account: AccountSummary | null) => void;
 }
 
 async function fetchApiData<T extends ApiResponse>(path: string): Promise<T> {
@@ -86,7 +85,7 @@ function formatSessionDate(value: string) {
       }).format(date);
 }
 
-export function PlayerPortal({ onRoleChange }: PlayerPortalProps) {
+export function PlayerPortal({ onAccountChange }: PlayerPortalProps) {
   const [session, setSession] = useState<Session | null>(null);
   const [isSignUp, setIsSignUp] = useState(false);
   const [email, setEmail] = useState('');
@@ -119,7 +118,7 @@ export function PlayerPortal({ onRoleChange }: PlayerPortalProps) {
           setProfile(null);
           setPlayerTeams([]);
           setFeedback([]);
-          if (event === 'SIGNED_OUT') onRoleChange?.(null);
+          if (event === 'SIGNED_OUT') onAccountChange?.(null);
         }
       }
     );
@@ -130,7 +129,7 @@ export function PlayerPortal({ onRoleChange }: PlayerPortalProps) {
         if (!active) return;
         if (error) setAuthError(error.message);
         setSession(data.session);
-        if (!data.session) onRoleChange?.(null);
+        if (!data.session) onAccountChange?.(null);
         setIsLoading(false);
       })
       .catch((error: unknown) => {
@@ -138,7 +137,7 @@ export function PlayerPortal({ onRoleChange }: PlayerPortalProps) {
         setAuthError(
           error instanceof Error ? error.message : 'Unable to check your session.'
         );
-        onRoleChange?.(null);
+        onAccountChange?.(null);
         setIsLoading(false);
       });
 
@@ -146,7 +145,7 @@ export function PlayerPortal({ onRoleChange }: PlayerPortalProps) {
       active = false;
       authListener.subscription.unsubscribe();
     };
-  }, [onRoleChange]);
+  }, [onAccountChange]);
 
   useEffect(() => {
     if (!supabase || session) return;
@@ -199,16 +198,23 @@ export function PlayerPortal({ onRoleChange }: PlayerPortalProps) {
 
         if (profileError) {
           if (!active) return;
-          onRoleChange?.(null);
+          onAccountChange?.(null);
           setDataError(profileError.message);
           setIsLoading(false);
           return;
         }
 
         if (!active) return;
-        onRoleChange?.(
-          player.role === 'admin' || player.role === 'coach' || player.role === 'player'
-            ? player.role
+        const role = isAccountRole(player.role) ? player.role : null;
+        onAccountChange?.(
+          role
+            ? {
+                userId: session.user.id,
+                fullName: player.full_name,
+                email: session.user.email ?? '',
+                role,
+                teamNames: [],
+              }
             : null
         );
 
@@ -245,6 +251,15 @@ export function PlayerPortal({ onRoleChange }: PlayerPortalProps) {
         setProfile(player);
         setPlayerTeams(assignedTeams ?? []);
         setFeedback(feedbackResult.data ?? []);
+        if (role) {
+          onAccountChange?.({
+            userId: session.user.id,
+            fullName: player.full_name,
+            email: session.user.email ?? '',
+            role,
+            teamNames: (assignedTeams ?? []).map((assignedTeam) => assignedTeam.team_name),
+          });
+        }
 
         const errors = [feedbackResult.error]
           .filter((error) => error !== null)
@@ -319,7 +334,7 @@ export function PlayerPortal({ onRoleChange }: PlayerPortalProps) {
     return () => {
       active = false;
     };
-  }, [onRoleChange, session]);
+  }, [onAccountChange, session]);
 
   const handleAuth = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -366,12 +381,6 @@ export function PlayerPortal({ onRoleChange }: PlayerPortalProps) {
     } finally {
       setIsSubmitting(false);
     }
-  };
-
-  const handleSignOut = async () => {
-    if (!supabase) return;
-    const { error } = await supabase.auth.signOut();
-    if (error) setDataError(error.message);
   };
 
   const resourceUrl = getSecureUrl(profile?.resource_spreadsheet_url);
@@ -576,22 +585,6 @@ export function PlayerPortal({ onRoleChange }: PlayerPortalProps) {
                         .join(' / ')
                     : 'Loading your team information…'}
                 </p>
-              </div>
-              <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600">
-                <span>
-                  Signed in as{' '}
-                  <span className="font-semibold text-slate-900">
-                    {session.user.email}
-                  </span>
-                </span>
-                <button
-                  type="button"
-                  onClick={handleSignOut}
-                  className="ml-3 inline-flex items-center gap-1.5 font-bold text-slate-800 underline decoration-amber-500 decoration-2 underline-offset-4 hover:text-amber-800"
-                >
-                  <LogOut size={14} />
-                  Sign out
-                </button>
               </div>
             </div>
 

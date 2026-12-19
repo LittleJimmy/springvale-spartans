@@ -9,16 +9,14 @@ import {
   CalendarPlus,
   FileText,
   LogIn,
-  LogOut,
   MessageSquareText,
   Shield,
-  Trash2,
   Upload,
 } from 'lucide-react';
 import { ANNOUNCEMENTS, TRAINING_SESSIONS } from '../data/clubData';
 import { supabase } from '../lib/supabase';
-
-type AccountRole = 'admin' | 'coach' | 'player';
+import { isAccountRole } from '../utils/account';
+import type { AccountRole, AccountSummary } from '../utils/account';
 
 interface Announcement {
   id: string;
@@ -80,7 +78,7 @@ const spreadsheetMimeTypes: Record<string, string> = {
 
 interface ClubBoardProps {
   mode?: 'hub' | 'coaches' | 'admin';
-  onRoleChange?: (role: AccountRole | null) => void;
+  onAccountChange?: (account: AccountSummary | null) => void;
 }
 
 function displayTime(value: string) {
@@ -112,13 +110,14 @@ function messageFromError(error: unknown, fallback: string) {
   return error instanceof Error ? error.message : fallback;
 }
 
-export function ClubBoard({ mode = 'hub', onRoleChange }: ClubBoardProps) {
+export function ClubBoard({ mode = 'hub', onAccountChange }: ClubBoardProps) {
   const [session, setSession] = useState<Session | null>(null);
   const [isAuthReady, setIsAuthReady] = useState(false);
   const [accountProfile, setAccountProfile] = useState<{
     userId: string;
     role: AccountRole | null;
     fullName: string;
+    teamNames: string[];
   } | null>(null);
   const [showSignIn, setShowSignIn] = useState(false);
   const [email, setEmail] = useState('');
@@ -162,8 +161,23 @@ export function ClubBoard({ mode = 'hub', onRoleChange }: ClubBoardProps) {
 
   useEffect(() => {
     if (!isRoleReady) return;
-    onRoleChange?.(role);
-  }, [isRoleReady, onRoleChange, role]);
+    if (!session || !activeProfile || !activeProfile.role) {
+      onAccountChange?.(null);
+      return;
+    }
+    onAccountChange?.({
+      userId: session.user.id,
+      fullName: activeProfile.fullName,
+      email: session.user.email ?? '',
+      role: activeProfile.role,
+      teamNames: activeProfile.teamNames,
+    });
+  }, [
+    activeProfile,
+    isRoleReady,
+    onAccountChange,
+    session,
+  ]);
 
   useEffect(() => {
     if (!supabase) return;
@@ -212,14 +226,32 @@ export function ClubBoard({ mode = 'hub', onRoleChange }: ClubBoardProps) {
           .maybeSingle();
         if (error) throw new Error(error.message);
         if (!active) return;
+        const accountRole = isAccountRole(data?.role) ? data.role : null;
         setAccountProfile({
           userId: session.user.id,
-          role:
-            data?.role === 'admin' || data?.role === 'coach' || data?.role === 'player'
-              ? data.role
-              : null,
+          role: accountRole,
           fullName: data?.full_name?.trim() || 'Club Admin',
+          teamNames: [],
         });
+
+        if (accountRole) {
+          const { data: memberships, error: membershipsError } = await client
+            .from('player_teams')
+            .select('team_name')
+            .eq('player_id', session.user.id)
+            .order('team_name');
+          if (!active) return;
+          if (membershipsError) {
+            setAuthError(membershipsError.message);
+            return;
+          }
+          const teamNames = (memberships ?? []).map((membership) => membership.team_name);
+          setAccountProfile((current) =>
+            current?.userId === session.user.id
+              ? { ...current, teamNames }
+              : current
+          );
+        }
       } catch (error: unknown) {
         if (active) {
           setAuthError(messageFromError(error, 'Unable to verify this account.'));
@@ -227,6 +259,7 @@ export function ClubBoard({ mode = 'hub', onRoleChange }: ClubBoardProps) {
             userId: session.user.id,
             role: null,
             fullName: 'Club Admin',
+            teamNames: [],
           });
         }
       }
@@ -354,12 +387,6 @@ export function ClubBoard({ mode = 'hub', onRoleChange }: ClubBoardProps) {
     } finally {
       setIsSubmitting(false);
     }
-  };
-
-  const handleSignOut = async () => {
-    if (!supabase) return;
-    const { error } = await supabase.auth.signOut();
-    if (error) setAuthError(error.message);
   };
 
   const runStaffAction = async (
@@ -609,34 +636,6 @@ export function ClubBoard({ mode = 'hub', onRoleChange }: ClubBoardProps) {
     }
   };
 
-  const deleteRecord = async (
-    table: 'club_announcements' | 'training_sessions' | 'team_sheets',
-    id: string,
-    success: string,
-    filePath?: string | null,
-    fileBucket: 'team-sheets' | 'training-schedules' = 'team-sheets'
-  ) => {
-    if (!supabase || (role !== 'admin' && role !== 'coach')) return;
-    setActionError('');
-    setSuccessMessage('');
-    try {
-      const { error } = await supabase.from(table).delete().eq('id', id);
-      if (error) throw new Error(error.message);
-      if (filePath) {
-        await loadClubData();
-        const { error: storageError } = await supabase.storage
-          .from(fileBucket)
-          .remove([filePath]);
-        if (storageError) throw new Error(`Record removed, but file cleanup failed: ${storageError.message}`);
-      } else {
-        await loadClubData();
-      }
-      setSuccessMessage(success);
-    } catch (error: unknown) {
-      setActionError(messageFromError(error, 'Unable to remove this item.'));
-    }
-  };
-
   const isAdmin = role === 'admin';
   const isStaff = isAdmin || role === 'coach';
   const canReadSheets = Boolean(session);
@@ -646,20 +645,24 @@ export function ClubBoard({ mode = 'hub', onRoleChange }: ClubBoardProps) {
       <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:px-7">
         <div className="flex items-center gap-3">
           <span className="flex size-11 items-center justify-center rounded-xl bg-amber-100 text-amber-800">
-            {isAdmin ? <Shield size={21} /> : <BadgeCheck size={21} />}
+            {isAdmin && mode !== 'hub' ? <Shield size={21} /> : <BadgeCheck size={21} />}
           </span>
           <div>
             <p className="font-extrabold">
-              {isAdmin
-                ? 'Administrator workspace'
-                : role === 'coach'
-                  ? 'Coach workspace'
-                  : 'Club updates'}
+              {mode === 'hub'
+                ? 'Club updates'
+                : mode === 'admin'
+                  ? 'Admin workspace'
+                  : isAdmin
+                    ? 'Coaches workspace'
+                    : 'Coach workspace'}
             </p>
             <p className="text-sm text-slate-500">
-              {isStaff
-                ? `Signed in as ${adminName}`
-                : 'Announcements, training plans, and round team sheets'}
+              {mode === 'hub'
+                ? 'Announcements, training plans, and round team sheets'
+                : mode === 'admin'
+                  ? 'Manage account roles and team assignments'
+                  : 'Publish updates and manage training and team sheets'}
             </p>
           </div>
         </div>
@@ -675,14 +678,6 @@ export function ClubBoard({ mode = 'hub', onRoleChange }: ClubBoardProps) {
                 This account has no player, coach, or admin profile.
               </span>
             )}
-            <button
-              type="button"
-              onClick={handleSignOut}
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50"
-            >
-              <LogOut size={15} />
-              Sign out
-            </button>
           </div>
         ) : (
           <button
@@ -1051,6 +1046,8 @@ export function ClubBoard({ mode = 'hub', onRoleChange }: ClubBoardProps) {
         </section>
       )}
 
+      {mode === 'hub' && (
+        <>
       <div className="grid gap-6 lg:grid-cols-[1.05fr_0.95fr]">
         <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-7">
           <div className="flex items-center gap-3">
@@ -1074,11 +1071,6 @@ export function ClubBoard({ mode = 'hub', onRoleChange }: ClubBoardProps) {
                       {announcement.author_name} · {displayDate(announcement.created_at)}
                     </p>
                   </div>
-                  {isStaff && mode === 'coaches' && (
-                    <button type="button" aria-label={`Delete ${announcement.title}`} onClick={() => void deleteRecord('club_announcements', announcement.id, 'Announcement removed.')} className="rounded-md p-1.5 text-slate-400 hover:bg-white hover:text-rose-700">
-                      <Trash2 size={16} />
-                    </button>
-                  )}
                 </div>
                 <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-slate-700">{announcement.body}</p>
               </article>
@@ -1115,11 +1107,6 @@ export function ClubBoard({ mode = 'hub', onRoleChange }: ClubBoardProps) {
                       {training.group_name} · {training.venue}
                     </p>
                   </div>
-                  {isStaff && mode === 'coaches' && !training.id.startsWith('sample-') && (
-                    <button type="button" aria-label={`Delete ${training.day_of_week} training`} onClick={() => void deleteRecord('training_sessions', training.id, 'Training session removed.', training.drill_sheet_path, 'training-schedules')} className="rounded-md p-1.5 text-slate-400 hover:bg-slate-50 hover:text-rose-700">
-                      <Trash2 size={16} />
-                    </button>
-                  )}
                 </div>
                 {training.drill_sheet_url && getHttpsUrl(training.drill_sheet_url) && (
                   <a
@@ -1184,11 +1171,6 @@ export function ClubBoard({ mode = 'hub', onRoleChange }: ClubBoardProps) {
                       View
                     </a>
                   )}
-                  {isStaff && mode === 'coaches' && (
-                    <button type="button" aria-label={`Delete ${sheet.file_name}`} onClick={() => void deleteRecord('team_sheets', sheet.id, 'Team sheet removed.', sheet.file_path)} className="rounded-md p-1.5 text-slate-400 hover:text-rose-700">
-                      <Trash2 size={16} />
-                    </button>
-                  )}
                 </div>
               </article>
             ))}
@@ -1197,6 +1179,8 @@ export function ClubBoard({ mode = 'hub', onRoleChange }: ClubBoardProps) {
           <p className="mt-4 rounded-xl bg-slate-50 px-4 py-4 text-sm text-slate-500">No team sheets have been shared yet.</p>
         )}
       </section>
+        </>
+      )}
     </div>
   );
 }

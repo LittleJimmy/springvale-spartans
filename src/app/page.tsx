@@ -1,28 +1,43 @@
 'use client';
 
 import { useCallback, useState } from 'react';
-import { ArrowRight, Volleyball } from 'lucide-react';
+import { ArrowRight, LogOut, Volleyball } from 'lucide-react';
 import { ClubBoard } from '../components/ClubBoard';
 import { PlayerPortal } from '../components/PlayerPortal';
 import { ScheduleGenerator } from '../components/ScheduleGenerator';
 import { YOUTUBE_VIDEOS } from '../data/clubData';
+import { supabase } from '../lib/supabase';
+import type { AccountSummary } from '../utils/account';
 
 type PageTab = 'hub' | 'schedule' | 'portal' | 'coaches' | 'admin';
-type StaffRole = 'admin' | 'coach' | 'player' | null;
 
 export default function Home() {
   const [activeTab, setActiveTab] = useState<PageTab>('hub');
-  const [accountRole, setAccountRole] = useState<StaffRole>(null);
+  const [account, setAccount] = useState<AccountSummary | null>(null);
+  const [accountError, setAccountError] = useState('');
+  const accountRole = account?.role ?? null;
   const hasCoachAccess = accountRole === 'admin' || accountRole === 'coach';
 
-  const handleRoleChange = useCallback((role: StaffRole) => {
-    setAccountRole(role);
+  const handleAccountChange = useCallback((nextAccount: AccountSummary | null) => {
+    setAccount(nextAccount);
+    const role = nextAccount?.role ?? null;
     setActiveTab((currentTab) => {
       if (role === 'admin') return currentTab;
       if (role === 'coach') return currentTab === 'admin' ? 'coaches' : currentTab;
       return currentTab === 'admin' || currentTab === 'coaches' ? 'hub' : currentTab;
     });
   }, []);
+
+  const handleSignOut = async () => {
+    if (!supabase) return;
+    setAccountError('');
+    const { error } = await supabase.auth.signOut();
+    if (error) {
+      setAccountError(error.message);
+      return;
+    }
+    handleAccountChange(null);
+  };
 
   return (
     <div className="min-h-screen bg-[#f7f7f4] text-slate-950">
@@ -121,11 +136,52 @@ export default function Home() {
               </button>
             )}
           </nav>
+          {account && (
+            <aside
+              aria-label="Account details"
+              className="flex min-w-0 max-w-full items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 sm:max-w-sm"
+            >
+              <div className="min-w-0">
+                <p className="truncate text-sm font-bold text-slate-900">
+                  {account.fullName}
+                </p>
+                <p className="truncate text-xs text-slate-500">{account.email}</p>
+                <p
+                  className="truncate text-xs font-medium text-slate-600"
+                  title={account.teamNames.join(', ')}
+                >
+                  {account.role === 'admin'
+                    ? 'Admin'
+                    : account.role === 'coach'
+                      ? 'Coach'
+                      : 'Player'}
+                  {' · '}
+                  {account.teamNames.length
+                    ? account.teamNames.join(', ')
+                    : 'No teams assigned'}
+                </p>
+                {accountError && (
+                  <p role="alert" className="mt-1 text-xs text-rose-700">
+                    Sign out failed: {accountError}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleSignOut()}
+                aria-label="Sign out"
+                title="Sign out"
+                className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
+              >
+                <LogOut size={16} />
+              </button>
+            </aside>
+          )}
         </div>
       </header>
 
       {activeTab === 'portal' ? (
-        <PlayerPortal onRoleChange={handleRoleChange} />
+        <PlayerPortal onAccountChange={handleAccountChange} />
       ) : activeTab === 'schedule' ? (
         <main className="mx-auto max-w-7xl px-5 py-9 sm:px-8 sm:py-12">
           <ScheduleGenerator />
@@ -169,7 +225,7 @@ export default function Home() {
                     ? 'admin'
                     : 'hub'
               }
-              onRoleChange={handleRoleChange}
+              onAccountChange={handleAccountChange}
             />
           </div>
 
